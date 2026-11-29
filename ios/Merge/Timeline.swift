@@ -101,10 +101,11 @@ enum Timeline {
     var tracks: [AVMutableCompositionTrack] = []
     for take in takes {
       try Task.checkCancellation()
-      guard take.timelineStartMs.isFinite, take.sourceStartMs.isFinite, take.sourceEndMs.isFinite,
+      let rate = take.playbackRate ?? 1
+      guard rate.isFinite, (1...1.25).contains(rate), take.timelineStartMs.isFinite, take.sourceStartMs.isFinite, take.sourceEndMs.isFinite,
             take.timelineStartMs >= 0, take.sourceStartMs >= 0,
             take.sourceEndMs > take.sourceStartMs else {
-        throw MergeError.invalid("A voiceover take has an invalid placement or trim.")
+        throw MergeError.invalid("A voiceover take has an invalid placement, trim or playback rate.")
       }
       let at = CMTime(seconds: take.timelineStartMs / 1000, preferredTimescale: 1_000_000)
       guard at < duration else { continue }
@@ -112,13 +113,26 @@ enum Timeline {
       let sources = try await Probe.audioTracks(of: asset)
       guard !sources.isEmpty else { throw MergeError.failed("A voiceover take has no audio.") }
       let start = CMTime(seconds: take.sourceStartMs / 1000, preferredTimescale: 1_000_000)
+      // Convert available picture time to source time before clipping. Otherwise a fitted
+      // final take would lose precisely the tail the user recorded past the last frame.
       let length = CMTimeMinimum(
         CMTime(seconds: (take.sourceEndMs - take.sourceStartMs) / 1000, preferredTimescale: 1_000_000),
-        duration - at)
-      var takeTracks: [AVMutableCompositionTrack] = []
-      try await insertAudio(sources, range: CMTimeRange(start: start, duration: length), at: at,
-                            into: &takeTracks, of: composition)
-      tracks += takeTracks
+        CMTimeMultiplyByFloat64(duration - at, multiplier: rate))
+      let window = CMTimeRange(start: start, duration: length)
+      for source in sources {
+        let overlap = window.intersection(try await source.load(.timeRange))
+        guard overlap.duration > .zero else { continue }
+        guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+          throw MergeError.failed("Couldn't create the narration track.")
+        }
+        let position = at + CMTimeMultiplyByFloat64(overlap.start - start, multiplier: 1 / rate)
+        try track.insertTimeRange(overlap, of: source, at: position)
+        if rate != 1 {
+          let scaled = CMTimeMinimum(CMTimeMultiplyByFloat64(overlap.duration, multiplier: 1 / rate), duration - position)
+          track.scaleTimeRange(CMTimeRange(start: position, duration: overlap.duration), toDuration: scaled)
+        }
+        tracks.append(track)
+      }
     }
     return tracks
   }

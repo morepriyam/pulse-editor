@@ -11,6 +11,7 @@ enum AudioEncode {
 
     let reader = try AVAssetReader(asset: asset)
     let readerOutput = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: EncodeSettings.pcm(audio))
+    readerOutput.audioTimePitchAlgorithm = .spectral  // Match the preview when a narration track is retimed.
     readerOutput.alwaysCopiesSampleData = false
     reader.add(readerOutput)
 

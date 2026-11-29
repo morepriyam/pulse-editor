@@ -9,6 +9,11 @@ ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=160x96:r=30:d=
   -c:a aac -ac 1 -movflags +faststart -shortest "$output_dir/source.mp4"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=frequency=880:sample_rate=48000:duration=60 \
   -c:a pcm_s16le -ac 1 "$output_dir/narration.caf"
+# Two seconds at a second frequency reveal whether the final syllables were preserved
+# when fitting a take that originally ended past the last frame.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=frequency=880:sample_rate=48000:duration=12 \
+  -f lavfi -i sine=frequency=1320:sample_rate=48000:duration=2 \
+  -filter_complex '[0:a][1:a]concat=n=2:v=0:a=1' -c:a pcm_s16le "$output_dir/fitted.caf"
 sources=()
 for source in "$module_root/ios/Merge/"*.swift; do
   [[ "$source" == */MergeJob.swift ]] || sources+=("$source")

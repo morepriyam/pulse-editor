@@ -78,6 +78,8 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   private var voiceoverGeneration = 0
   private var voiceoverRecording = false
   private var voiceoverStopping = false
+  private var voiceoverAllowsOverrun = false
+  private var voiceoverEndTimer: DispatchWorkItem?
   private var voiceoverStartHost = 0.0
   private var voiceoverStartMs = 0.0
   private var voiceoverFirstFrameMs = -1.0
@@ -98,7 +100,17 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         guard let self else { return }
         let playing = p.timeControlStatus == .playing
         if !playing, self.voiceoverRecording {
-          if Self.ms(p.currentTime()) >= self.durationMs - 1 { self.finishVoiceover() }
+          if Self.ms(p.currentTime()) >= self.durationMs - 1 {
+            if self.voiceoverAllowsOverrun {
+              // The picture has stopped. Keep the microphone on its existing host clock until
+              // release or the fit window closes. JS receives the paused event when we finish.
+              self.stopCounting()
+              Self.audioStopped()
+              self.scheduleVoiceoverEnd()
+              return
+            }
+            self.finishVoiceover()
+          }
           else { self.interruptVoiceover(reason: "Voiceover was cancelled because video playback stopped. Try recording again.") }
         }
         self.onTime(Self.ms(self.swapTarget ?? p.currentTime()), playing)
@@ -323,7 +335,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     return promise
   }
 
-  func startVoiceover() throws -> Promise<Double> {
+  func startVoiceover(allowEndOverrun: Bool?) throws -> Promise<Double> {
     let promise = Promise<Double>()
     DispatchQueue.main.async {
       guard self.ready, !self.rebuilding, !self.changed, !self.seeking, self.pendingSwap == nil, !self.voiceoverRecording, !self.voiceoverStopping,
@@ -337,8 +349,11 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       }
       let host = CMClockGetTime(CMClockGetHostTimeClock())
       do {
-        try self.voiceoverCapture.start(hostSeconds: host.seconds)
+        let allowance = allowEndOverrun == true ? VoiceoverCaptureWindow.maxOverrunMs : 0
+        let captureDeadline = host.seconds + (self.durationMs - start + allowance) / 1000
+        try self.voiceoverCapture.start(hostSeconds: host.seconds, deadline: captureDeadline)
         self.discardCompletedVoiceover()
+        self.voiceoverAllowsOverrun = allowEndOverrun == true
         self.voiceoverStartHost = host.seconds
         self.voiceoverStartMs = start
         self.voiceoverFirstFrameMs = -1
@@ -368,11 +383,23 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     return promise
   }
 
+  private func scheduleVoiceoverEnd() {
+    guard voiceoverEndTimer == nil else { return }
+    let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+    let deadline = voiceoverStartHost + (durationMs - voiceoverStartMs + VoiceoverCaptureWindow.maxOverrunMs) / 1000
+    let work = DispatchWorkItem { [weak self] in self?.finishVoiceover() }
+    voiceoverEndTimer = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now), execute: work)
+  }
+
   private func finishVoiceover() {
     guard voiceoverRecording else { return }
     player.pause()
-    let end = min(durationMs, max(voiceoverStartMs, Self.ms(player.currentTime())))
+    voiceoverEndTimer?.cancel()
+    voiceoverEndTimer = nil
     let host = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+    let end = VoiceoverCaptureWindow.endMs(pictureMs: Self.ms(player.currentTime()), durationMs: durationMs,
+      startMs: voiceoverStartMs, elapsedMs: (host - voiceoverStartHost) * 1000, allowOverrun: voiceoverAllowsOverrun)
     if end < durationMs - 1,
       abs((host - voiceoverStartHost) * 1000 - (end - voiceoverStartMs)) > max(20, 1000 / max(1, options.fps)) {
       interruptVoiceover(reason: "Voiceover was cancelled because video playback stalled. Try recording again.")
@@ -381,7 +408,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     voiceoverRecording = false
     voiceoverStopping = true
     player.isMuted = voiceoverPreviousMute
-    onTime(end, false)
+    onTime(min(end, durationMs), false)
     let generation = voiceoverGeneration
     let start = voiceoverStartMs
     let startHost = voiceoverStartHost
@@ -436,6 +463,8 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   }
 
   private func releaseVoiceover(discardCompleted: Bool = false) {
+    voiceoverEndTimer?.cancel()
+    voiceoverEndTimer = nil
     voiceoverGeneration += 1
     if voiceoverRecording || voiceoverStopping {
       player.pause()

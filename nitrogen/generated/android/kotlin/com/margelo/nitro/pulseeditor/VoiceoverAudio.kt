@@ -29,7 +29,10 @@ data class VoiceoverAudio(
   val sourceStartMs: Double,
   @DoNotStrip
   @Keep
-  val sourceEndMs: Double
+  val sourceEndMs: Double,
+  @DoNotStrip
+  @Keep
+  val playbackRate: Double?
 ) {
   /* primary constructor */
 
@@ -40,6 +43,7 @@ data class VoiceoverAudio(
       && Objects.deepEquals(this.timelineStartMs, other.timelineStartMs)
       && Objects.deepEquals(this.sourceStartMs, other.sourceStartMs)
       && Objects.deepEquals(this.sourceEndMs, other.sourceEndMs)
+      && Objects.deepEquals(this.playbackRate, other.playbackRate)
   }
 
   override fun hashCode(): Int {
@@ -47,7 +51,8 @@ data class VoiceoverAudio(
       uri,
       timelineStartMs,
       sourceStartMs,
-      sourceEndMs
+      sourceEndMs,
+      playbackRate
     ).contentDeepHashCode()
   }
 
@@ -59,8 +64,8 @@ data class VoiceoverAudio(
     @Keep
     @Suppress("unused")
     @JvmStatic
-    private fun fromCpp(uri: String, timelineStartMs: Double, sourceStartMs: Double, sourceEndMs: Double): VoiceoverAudio {
-      return VoiceoverAudio(uri, timelineStartMs, sourceStartMs, sourceEndMs)
+    private fun fromCpp(uri: String, timelineStartMs: Double, sourceStartMs: Double, sourceEndMs: Double, playbackRate: Double?): VoiceoverAudio {
+      return VoiceoverAudio(uri, timelineStartMs, sourceStartMs, sourceEndMs, playbackRate)
     }
   }
 }

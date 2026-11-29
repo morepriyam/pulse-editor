@@ -67,8 +67,10 @@ export interface PulsePreviewProps extends HybridViewProps {
 export interface PulsePreviewMethods extends HybridViewMethods {
   /** iOS: request permission and warm the microphone before enabling push-to-talk. */
   prepareVoiceover(): Promise<void>;
-  /** Start prepared capture and video playback using one native host-clock anchor. */
-  startVoiceover(): Promise<number>;
+  /** Start prepared capture and video playback using one native host-clock anchor.
+   * If allowEndOverrun, retain up to two seconds of microphone audio past the last frame
+   * for a fit-to-beat adjustment. The resulting take may end after the picture. */
+  startVoiceover(allowEndOverrun?: boolean): Promise<number>;
   /** Pause video and finish one take. Repeated calls return the same completed take. */
   stopVoiceover(): Promise<VoiceoverTake>;
   /** Discard an unfinished take and release microphone/session resources. */
