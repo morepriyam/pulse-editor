@@ -97,16 +97,13 @@ final class VoiceoverCapture {
     }
   }
 
-  func start(hostSeconds: Double, deadline: Double) throws {
+  func start(hostSeconds: Double) throws {
     try io.sync {
       guard prepared, engine.isRunning, latestInputEnd.isFinite, active == nil, let file = preparedFile, let url = preparedURL else {
         throw NSError(domain: "PulseVoiceover", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone is not ready. Reopen Voiceover and try again."])
       }
       generation += 1
-      let capture = VoiceoverSamples(url: url, file: file, start: hostSeconds)
-      // Enforce the maximum on the input queue even if the main queue handles EOF late.
-      capture.stop = deadline
-      active = capture
+      active = VoiceoverSamples(url: url, file: file, start: hostSeconds)
       preparedURL = nil
       preparedFile = nil
     }
@@ -120,7 +117,7 @@ final class VoiceoverCapture {
         DispatchQueue.main.async { completion(.failure(Self.noCapture())) }
         return
       }
-      capture.stop = min(capture.stop, hostSeconds)
+      capture.stop = hostSeconds
       let generation = self.generation
       self.finishWhenDelivered(capture, generation: generation, deadline: .now() + 1, completion: completion)
     }

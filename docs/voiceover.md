@@ -9,8 +9,9 @@ owns the saved media and take list; recording never edits, splits or reorders vi
 2. Hold: call `startVoiceover()`. Native code starts the prepared player and selects input
    samples using one host-clock anchor, returning the player's starting timeline position.
    Pass `startVoiceover(true)` when the host has chosen the final beat as a fit target. The
-   picture holds its last frame while the microphone can continue for up to two seconds.
-   Release or expiry finishes capture and emits the paused time at the picture end.
+   picture holds its last frame while the microphone continues until release or Stop.
+   This retains all speech so the host can determine whether the complete take fits its
+   time and rate limits. Finishing capture emits the paused time at the picture end.
    Playback is temporarily muted while recording; `MergeOptions` mute settings are untouched.
 3. Release: call `stopVoiceover()`. Video pauses immediately. Capture includes samples
    through that pause's timeline position, including a buffer delivered after the release.

@@ -79,7 +79,6 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   private var voiceoverRecording = false
   private var voiceoverStopping = false
   private var voiceoverAllowsOverrun = false
-  private var voiceoverEndTimer: DispatchWorkItem?
   private var voiceoverStartHost = 0.0
   private var voiceoverStartMs = 0.0
   private var voiceoverFirstFrameMs = -1.0
@@ -102,11 +101,10 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         if !playing, self.voiceoverRecording {
           if Self.ms(p.currentTime()) >= self.durationMs - 1 {
             if self.voiceoverAllowsOverrun {
-              // The picture has stopped. Keep the microphone on its existing host clock until
-              // release or the fit window closes. JS receives the paused event when we finish.
+              // Keep the microphone on its host clock until release. JS needs the whole take
+              // to distinguish a small overrun from a phrase that is too long to fit.
               self.stopCounting()
               Self.audioStopped()
-              self.scheduleVoiceoverEnd()
               return
             }
             self.finishVoiceover()
@@ -349,9 +347,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       }
       let host = CMClockGetTime(CMClockGetHostTimeClock())
       do {
-        let allowance = allowEndOverrun == true ? VoiceoverCaptureWindow.maxOverrunMs : 0
-        let captureDeadline = host.seconds + (self.durationMs - start + allowance) / 1000
-        try self.voiceoverCapture.start(hostSeconds: host.seconds, deadline: captureDeadline)
+        try self.voiceoverCapture.start(hostSeconds: host.seconds)
         self.discardCompletedVoiceover()
         self.voiceoverAllowsOverrun = allowEndOverrun == true
         self.voiceoverStartHost = host.seconds
@@ -383,20 +379,9 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     return promise
   }
 
-  private func scheduleVoiceoverEnd() {
-    guard voiceoverEndTimer == nil else { return }
-    let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
-    let deadline = voiceoverStartHost + (durationMs - voiceoverStartMs + VoiceoverCaptureWindow.maxOverrunMs) / 1000
-    let work = DispatchWorkItem { [weak self] in self?.finishVoiceover() }
-    voiceoverEndTimer = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now), execute: work)
-  }
-
   private func finishVoiceover() {
     guard voiceoverRecording else { return }
     player.pause()
-    voiceoverEndTimer?.cancel()
-    voiceoverEndTimer = nil
     let host = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     let end = VoiceoverCaptureWindow.endMs(pictureMs: Self.ms(player.currentTime()), durationMs: durationMs,
       startMs: voiceoverStartMs, elapsedMs: (host - voiceoverStartHost) * 1000, allowOverrun: voiceoverAllowsOverrun)
@@ -463,8 +448,6 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   }
 
   private func releaseVoiceover(discardCompleted: Bool = false) {
-    voiceoverEndTimer?.cancel()
-    voiceoverEndTimer = nil
     voiceoverGeneration += 1
     if voiceoverRecording || voiceoverStopping {
       player.pause()

@@ -12,7 +12,7 @@ struct VoiceoverSamplesCheck {
     precondition(end(8500, 6502) == 8500)
     precondition(end(10_000, 9000, fit: false) == 10_000)
     precondition(end(10_000, 9000) == 11_000)
-    precondition(end(10_000, 10_400) == 12_000)
+    precondition(end(10_000, 10_400) == 12_400) // Keep excess audio so the host can decline the fit.
     var checked = 0
     for rate in [44_100.0, 48_000.0] {
       let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
