@@ -29,6 +29,8 @@ import com.margelo.nitro.pulseeditor.mediaUri
 import com.margelo.nitro.pulseeditor.transcode.TrimAudioProcessor
 import com.margelo.nitro.pulseeditor.transcode.Transcode
 import com.margelo.nitro.pulseeditor.transcode.audioProcessors
+import com.margelo.nitro.pulseeditor.voiceover.NarrationPart
+import com.margelo.nitro.pulseeditor.voiceover.NarrationStep
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -78,17 +80,22 @@ internal object MergeExport {
 
   suspend fun run(
     context: Context, clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions,
-    join: Boolean, expectedMs: Double, output: File, progress: (Double) -> Unit,
+    narration: List<List<NarrationStep>>, join: Boolean, expectedMs: Double, output: File, progress: (Double) -> Unit,
   ): Transcode.Outcome =
     Transcode.run(
-      context, composition(clips, media, options, join), output,
+      context, composition(clips, media, options, narration, join), output,
       Transcode.Settings(bitrate = options.bitrate.toInt(), durationMs = expectedMs, copyVideo = join), progress,
     )
 
-  private fun composition(clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions, join: Boolean): Composition {
+  private fun composition(
+    clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions, narration: List<List<NarrationStep>>, join: Boolean,
+  ): Composition {
     val pairs = clips.zip(media)
     // Declare audio only when some clip has sound: muted or silent clips then get silence.
     val hasAudio = options.sourceMuted != true && pairs.any { (clip, m) -> !clip.muted && m.audio != null }
+    // Narration lanes mix with the clips' sound (or play alone when it's muted), each as long as the picture.
+    val lanes = narration.map { steps -> narrationSequence(steps) { narrationItem(it, options) } }
+    fun audio() = listOfNotNull(if (hasAudio) audioSequence(pairs, options) else null) + lanes
     val builder = if (join) {
       // Video copied in its own sequence, audio encoded in a parallel one (copied AAC keeps each
       // source's end padding, which can't be cut mid-frame, so every clip would push the next
@@ -100,7 +107,7 @@ internal object MergeExport {
       val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
         .addItems(pairs.map { (clip, m) -> EditedMediaItem.Builder(clippedItem(clip, m)).setRemoveAudio(true).build() })
         .build()
-      Composition.Builder(listOfNotNull(video, if (hasAudio) audioSequence(pairs, options) else null)).setTransmuxVideo(true)
+      Composition.Builder(listOf(video) + audio()).setTransmuxVideo(true)
     } else {
       // Video and audio in parallel sequences: the video clipped frame-accurately by Media3, the
       // audio read from each file's start and cut by TrimAudioProcessor (Media3's clipping lands
@@ -108,7 +115,7 @@ internal object MergeExport {
       val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
         .addItems(pairs.map { (clip, m) -> videoItem(clip, m, options) })
         .build()
-      Composition.Builder(listOfNotNull(video, if (hasAudio) audioSequence(pairs, options) else null)).apply {
+      Composition.Builder(listOf(video) + audio()).apply {
         // HDR sources are tone-mapped to SDR (inputs are normally conformed to SDR already).
         if (media.any { it.video?.transfer != null && it.video?.transfer != Transfer.SDR }) {
           requireHdrSupport(true)
@@ -129,6 +136,29 @@ internal object MergeExport {
       else audio.addItem(audioItem(clip, m, options))
     }
     return audio.build()
+  }
+
+  /** One narration lane (NarrationLanes): its gaps and takes end to end, audio only. Shared with the preview,
+   * which plays each take through its own `item`. */
+  internal fun narrationSequence(steps: List<NarrationStep>, item: (NarrationPart) -> EditedMediaItem): EditedMediaItemSequence {
+    val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+    for (step in steps) {
+      when (step) {
+        is NarrationStep.Gap -> sequence.addGap(step.durationUs)
+        is NarrationStep.Play -> sequence.addItem(item(step.part))
+      }
+    }
+    return sequence.build()
+  }
+
+  /** A narration take for export: read from the file's start, retimed with natural pitch, its window cut
+   * exactly by [TrimAudioProcessor] (in timeline time, as a clip's sound), in the recorder's layout. */
+  private fun narrationItem(part: NarrationPart, options: MergeOptions): EditedMediaItem {
+    val item = EditedMediaItem.Builder(MediaItem.fromUri(mediaUri(part.uri))).setRemoveVideo(true)
+    speed(part.rate)?.let { item.setSpeed(it) }
+    val trim = TrimAudioProcessor(skipUs = (part.sourceStartUs / part.rate).roundToLong(), durationUs = part.timelineUs)
+    val processors = listOf(trim) + audioProcessors(options.audio.sampleRate.roundToInt(), options.audio.channels.roundToInt())
+    return item.setEffects(Effects(processors, emptyList())).build()
   }
 
   /** A clip's picture: trimmed, retimed, with its geometry, capped at the frame rate. Shared
@@ -170,8 +200,10 @@ internal object MergeExport {
   }
 
   /** Natural-pitch speed change, or null at 1×. */
-  internal fun speed(clip: MergeClip): SpeedParameters? =
-    if (abs(clip.speed - 1) > 0.0001) SpeedParameters(ConstantSpeed(clip.speed.toFloat()), /* shouldMaintainPitch= */ true) else null
+  internal fun speed(clip: MergeClip): SpeedParameters? = speed(clip.speed)
+
+  internal fun speed(rate: Double): SpeedParameters? =
+    if (abs(rate - 1) > 0.0001) SpeedParameters(ConstantSpeed(rate.toFloat()), /* shouldMaintainPitch= */ true) else null
 
   /** The clip's edit, then a letterboxed fit onto the canvas. */
   private fun videoEffects(clip: MergeClip, options: MergeOptions): List<Effect> =

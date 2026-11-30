@@ -15,10 +15,14 @@ import com.margelo.nitro.pulseeditor.transcode.Transcode
 import com.margelo.nitro.pulseeditor.transcode.isFaststart
 import com.margelo.nitro.pulseeditor.transcode.addAacRollGroup
 import com.margelo.nitro.pulseeditor.transcode.moveMoovToFront
+import com.margelo.nitro.pulseeditor.voiceover.NarrationLanes
+import com.margelo.nitro.pulseeditor.voiceover.NarrationStep
+import com.margelo.nitro.pulseeditor.voiceover.NarrationTake
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -31,9 +35,6 @@ import kotlinx.coroutines.withContext
 object Merge {
   suspend fun run(context: Context, clips: List<MergeClip>, options: MergeOptions, progress: MergeProgress): MergeResult {
     if (clips.isEmpty()) throw MergeException("No clips to merge.")
-    if (options.voiceoverMuted != true && !options.voiceover.isNullOrEmpty()) {
-      throw MergeException("Voiceover export is currently supported on iOS only.")
-    }
     removeStaleOutputs(context)
     progress(0.0)
     val probed = coroutineScope {
@@ -51,10 +52,11 @@ object Merge {
     }
     val media = probed.map { it.result }
     val expectedMs = clips.zip(media).sumOf { (clip, m) -> MergePlan.timelineMs(clip, m) }
+    val narration = narration(context, options, (expectedMs * 1000).roundToLong())
 
     if (MergePlan.canJoin(clips, media, probed.map { it.videoFormat }, options)) {
       try {
-        return export(context, clips, media, options, join = true, expectedMs) { progress(it) }
+        return export(context, clips, media, options, narration, join = true, expectedMs) { progress(it) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -62,19 +64,54 @@ object Merge {
         // progress carries on from where the join got to (the bar never goes back).
         Log.w("PulseEditor", "Join failed, encoding instead: ${e.message}", e)
         val from = progress.last
-        return export(context, clips, media, options, join = false, expectedMs) { progress(from + (1 - from) * it) }
+        return export(context, clips, media, options, narration, join = false, expectedMs) { progress(from + (1 - from) * it) }
       }
     }
-    return export(context, clips, media, options, join = false, expectedMs) { progress(it) }
+    return export(context, clips, media, options, narration, join = false, expectedMs) { progress(it) }
+  }
+
+  /**
+   * The narration lanes to mix ([NarrationLanes]), none when it's muted or there's none. Each take's
+   * file is probed for its length (the part past it is left out, as on iOS).
+   */
+  internal suspend fun narration(context: Context, options: MergeOptions, pictureUs: Long): List<List<NarrationStep>> {
+    if (options.voiceoverMuted == true) return emptyList()
+    val takes = options.voiceover?.toList().orEmpty()
+    if (takes.isEmpty()) return emptyList()
+    val files = coroutineScope {
+      takes.mapIndexed { i, take ->
+        async(Dispatchers.IO) {
+          try {
+            Probe.read(context, take.uri)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            val reason = generateSequence(e as Throwable) { it.cause }.last().message ?: e.javaClass.simpleName
+            throw MergeException("Voiceover take ${i + 1} (${take.uri.substringAfterLast('/')}): $reason")
+          }
+        }
+      }.awaitAll()
+    }
+    files.forEachIndexed { i, file ->
+      if (file.audio == null) throw MergeException("Voiceover take ${i + 1} has no audio.")
+    }
+    val narration = takes.zip(files).map { (take, file) ->
+      NarrationTake(take.uri, take.timelineStartMs, take.sourceStartMs, take.sourceEndMs, take.playbackRate, file.durationMs.takeIf { it >= 0 })
+    }
+    return try {
+      NarrationLanes.plan(narration, pictureUs)
+    } catch (e: IllegalArgumentException) {
+      throw MergeException(e.message ?: NarrationLanes.INVALID)
+    }
   }
 
   private suspend fun export(
     context: Context, clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions,
-    join: Boolean, expectedMs: Double, progress: (Double) -> Unit,
+    narration: List<List<NarrationStep>>, join: Boolean, expectedMs: Double, progress: (Double) -> Unit,
   ): MergeResult {
     val output = outputFile(context)
     try {
-      val outcome = MergeExport.run(context, clips, media, options, join, expectedMs, output) { progress(it * 0.98) }
+      val outcome = MergeExport.run(context, clips, media, options, narration, join, expectedMs, output) { progress(it * 0.98) }
       return withContext(Dispatchers.IO) {
         moveMoovToFront(output)
         if (!addAacRollGroup(output)) Log.w("PulseEditor", "Couldn't add the AAC roll group: Apple players may play the audio 44 ms early")
