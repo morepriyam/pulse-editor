@@ -28,6 +28,9 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   private var durationMs = 0.0
   private var clipStartsMs: [Double] = []
   private var ready = false
+  /// Why the last timeline couldn't be built, until one builds (#365). The player then still
+  /// holds the timeline before it, or nothing.
+  private var buildError: String?
   private var hasAudio = false
   /// When audio last stopped in this process (0: nothing played yet). The output goes idle a few
   /// seconds after that, and waking it drops the first ~100-160 ms of a play (iPhone, 2026-10-13).
@@ -200,9 +203,11 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         self.hasAudio = !composed.composition.tracks(withMediaType: .audio).isEmpty
         // Sound gone from a playing draft (every clip muted): the output goes idle from now.
         if hadAudio && !self.hasAudio { Self.audioStopped() }
+        self.buildError = nil
         self.swap(to: item, started: started)
       } catch is CancellationError {
       } catch {
+        self.buildError = error.localizedDescription
         self.onStatus(PreviewStatus(durationMs: 0, clipStartsMs: [], ready: false, error: error.localizedDescription))
       }
     }
@@ -471,6 +476,27 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
 
   func play() throws {
     DispatchQueue.main.async {
+      // setRate(_:time:atHostTime:) raises an Objective-C exception ("cannot service a
+      // synchronized playback request ... until its status is AVPlayerStatusReadyToPlay"), which
+      // kills the app (#365). A timeline that failed to build, or a failed item, has nothing to
+      // play: say why and stay paused (after a failed rebuild too, rather than play the timeline
+      // before the edit). No item yet: the first timeline is still building.
+      // Each reports as when it happened (rebuild(), swap()).
+      if let error = self.buildError {
+        self.onStatus(PreviewStatus(durationMs: 0, clipStartsMs: [], ready: false, error: error))
+        return
+      }
+      guard let item = self.player.currentItem else { return }
+      if item.status == .failed {
+        self.onStatus(PreviewStatus(durationMs: self.durationMs, clipStartsMs: self.clipStartsMs, ready: self.ready, error: item.error?.localizedDescription ?? "The preview couldn't play."))
+        return
+      }
+      // Still loading (the first timeline, or a swap's new item): a plain play() starts it once
+      // it's ready. Only the host-time start needs a ready player.
+      guard self.player.status == .readyToPlay, item.status == .readyToPlay else {
+        self.player.play()
+        return
+      }
       // Start the clock now. play() schedules the start "at a host time in the near future" to
       // allow for media loading (AVPlayer.h, setRate:time:atHostTime:), which held the picture
       // still for 170-300 ms after a paused seek on a local, prepared item; nothing is loading.
