@@ -31,6 +31,7 @@
 
 
 #include <string>
+#include <optional>
 
 namespace margelo::nitro::pulseeditor {
 
@@ -43,10 +44,11 @@ namespace margelo::nitro::pulseeditor {
     double timelineStartMs     SWIFT_PRIVATE;
     double sourceStartMs     SWIFT_PRIVATE;
     double sourceEndMs     SWIFT_PRIVATE;
+    std::optional<double> playbackRate     SWIFT_PRIVATE;
 
   public:
     VoiceoverAudio() = default;
-    explicit VoiceoverAudio(std::string uri, double timelineStartMs, double sourceStartMs, double sourceEndMs): uri(uri), timelineStartMs(timelineStartMs), sourceStartMs(sourceStartMs), sourceEndMs(sourceEndMs) {}
+    explicit VoiceoverAudio(std::string uri, double timelineStartMs, double sourceStartMs, double sourceEndMs, std::optional<double> playbackRate): uri(uri), timelineStartMs(timelineStartMs), sourceStartMs(sourceStartMs), sourceEndMs(sourceEndMs), playbackRate(playbackRate) {}
 
   public:
     friend bool operator==(const VoiceoverAudio& lhs, const VoiceoverAudio& rhs) = default;
@@ -65,7 +67,8 @@ namespace margelo::nitro {
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "uri"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "timelineStartMs"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sourceStartMs"))),
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sourceEndMs")))
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sourceEndMs"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "playbackRate")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::pulseeditor::VoiceoverAudio& arg) {
@@ -74,6 +77,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "timelineStartMs"), JSIConverter<double>::toJSI(runtime, arg.timelineStartMs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "sourceStartMs"), JSIConverter<double>::toJSI(runtime, arg.sourceStartMs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "sourceEndMs"), JSIConverter<double>::toJSI(runtime, arg.sourceEndMs));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "playbackRate"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.playbackRate));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -88,6 +92,7 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "timelineStartMs")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sourceStartMs")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sourceEndMs")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "playbackRate")))) return false;
       return true;
     }
   };

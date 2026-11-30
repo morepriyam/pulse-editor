@@ -75,7 +75,7 @@ abstract class HybridPulsePreviewSpec: HybridView() {
 
   @DoNotStrip
   @Keep
-  abstract fun startVoiceover(): Promise<Double>
+  abstract fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double>
 
   @DoNotStrip
   @Keep

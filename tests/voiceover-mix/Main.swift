@@ -18,10 +18,23 @@ import AVFoundation
       VoiceoverAudio(uri: narration, timelineStartMs: 39_000, sourceStartMs: 10_000, sourceEndMs: 12_000),
       VoiceoverAudio(uri: narration, timelineStartMs: 58_000, sourceStartMs: 100, sourceEndMs: 5100),
     ]
+    let fitted = [
+      VoiceoverAudio(uri: narration, timelineStartMs: 8000, sourceStartMs: 2000, sourceEndMs: 12_000, playbackRate: 1.25),
+      VoiceoverAudio(uri: root.appendingPathComponent("fitted.caf").path, timelineStartMs: 50_000,
+        sourceStartMs: 2000, sourceEndMs: 14_000, playbackRate: 1.2)
+    ]
+    for rate in [0.9, 1.251, Double.infinity, Double.nan] {
+      var take = fitted[0]
+      take.playbackRate = rate
+      do {
+        _ = try await Timeline.insertVoiceover([take], into: AVMutableComposition(), duration: CMTime(value: 60, timescale: 1))
+        fatalError("Accepted invalid narration rate")
+      } catch MergeError.invalid { }
+    }
     for (name, takes, sourceMuted, voiceoverMuted) in [
       ("minute", long, false, false), ("takes", short, false, false),
       ("source-muted", short, true, false), ("voiceover-muted", short, false, true),
-      ("both-muted", short, true, true),
+      ("both-muted", short, true, true), ("fitted", fitted, false, false),
     ] {
       var mix = options
       mix.voiceover = takes; mix.sourceMuted = sourceMuted; mix.voiceoverMuted = voiceoverMuted

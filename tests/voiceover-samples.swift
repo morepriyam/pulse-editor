@@ -6,6 +6,13 @@ struct VoiceoverSamplesCheck {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-voiceover-samples-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    func end(_ picture: Double, _ elapsed: Double, fit: Bool = true) -> Double {
+      VoiceoverCaptureWindow.endMs(pictureMs: picture, durationMs: 10_000, startMs: 2000, elapsedMs: elapsed, allowOverrun: fit)
+    }
+    precondition(end(8500, 6502) == 8500)
+    precondition(end(10_000, 9000, fit: false) == 10_000)
+    precondition(end(10_000, 9000) == 11_000)
+    precondition(end(10_000, 10_400) == 12_400) // Keep excess audio so the host can decline the fit.
     var checked = 0
     for rate in [44_100.0, 48_000.0] {
       let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!

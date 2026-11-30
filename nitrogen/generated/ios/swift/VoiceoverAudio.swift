@@ -18,8 +18,14 @@ public extension VoiceoverAudio {
   /**
    * Create a new instance of `VoiceoverAudio`.
    */
-  init(uri: String, timelineStartMs: Double, sourceStartMs: Double, sourceEndMs: Double) {
-    self.init(std.string(uri), timelineStartMs, sourceStartMs, sourceEndMs)
+  init(uri: String, timelineStartMs: Double, sourceStartMs: Double, sourceEndMs: Double, playbackRate: Double?) {
+    self.init(std.string(uri), timelineStartMs, sourceStartMs, sourceEndMs, { () -> bridge.std__optional_double_ in
+      if let __unwrappedValue = playbackRate {
+        return bridge.create_std__optional_double_(__unwrappedValue)
+      } else {
+        return .init()
+      }
+    }())
   }
 
   @inline(__always)
@@ -40,5 +46,17 @@ public extension VoiceoverAudio {
   @inline(__always)
   var sourceEndMs: Double {
     return self.__sourceEndMs
+  }
+
+  @inline(__always)
+  var playbackRate: Double? {
+    return { () -> Double? in
+      if bridge.has_value_std__optional_double_(self.__playbackRate) {
+        let __unwrapped = bridge.get_std__optional_double_(self.__playbackRate)
+        return __unwrapped
+      } else {
+        return nil
+      }
+    }()
   }
 }

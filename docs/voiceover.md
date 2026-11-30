@@ -8,6 +8,10 @@ owns the saved media and take list; recording never edits, splits or reorders vi
    PCM CAF and keeps an input tap running between takes.
 2. Hold: call `startVoiceover()`. Native code starts the prepared player and selects input
    samples using one host-clock anchor, returning the player's starting timeline position.
+   Pass `startVoiceover(true)` when the host has chosen the final beat as a fit target. The
+   picture holds its last frame while the microphone continues until release or Stop.
+   This retains all speech so the host can determine whether the complete take fits its
+   time and rate limits. Finishing capture emits the paused time at the picture end.
    Playback is temporarily muted while recording; `MergeOptions` mute settings are untouched.
 3. Release: call `stopVoiceover()`. Video pauses immediately. Capture includes samples
    through that pause's timeline position, including a buffer delivered after the release.
@@ -29,14 +33,17 @@ Changes to saved takes rebuild the composition; wait for its ready status and se
 before starting another capture. Recording rejects during a pending build, swap or seek.
 
 `VoiceoverTake.startMs` is the first captured sample's actual timeline position. `endMs` is
-the paused player position, capped to the last available sample; `durationMs` is source length
+the capture end on the timeline, capped to the last available sample. It can extend past the
+picture end when final-beat overrun is enabled. `durationMs` is source length
 and `sourceStartMs` its source trim. The input sample grid can move an edge by less than one
 sample. Repeated stop calls return the same completed take, allowing the host to retry saving.
 
 Preview and export take the same `MergeOptions.voiceover` entries
-(`uri`, `timelineStartMs`, `sourceStartMs`, `sourceEndMs`), plus independent `sourceMuted` and
+(`uri`, `timelineStartMs`, `sourceStartMs`, `sourceEndMs`, optional `playbackRate`), plus independent `sourceMuted` and
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
-clip boundaries and overlap. Android capture rejects as unsupported; Android preview/export
+clip boundaries and overlap. The native mix accepts rates from 1 through 1.25, defaulting to 1.
+It plays the trimmed source interval at the requested rate with spectral pitch preservation.
+The host calculates the rate and persists the fit choice. Android capture rejects as unsupported; Android preview/export
 reject active narration rather than silently dropping it.
 
 ## Timing evidence

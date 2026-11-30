@@ -82,6 +82,18 @@ for at, expected in [(19, False), (19.7, True), (20.3, True), (22.7, False),
 summary['retimed'] = {'durationMs': round(len(retimed_export) / rate * 1000, 3),
                       'crossedEditedClipBoundariesMs': [20_000, 30_000]}
 
+# Listen for the original frequencies at the source-trimmed, sped-up positions. The
+# distinctly pitched last two seconds prove that no final speech was cut at the picture end.
+for label in ['preview', 'export']:
+    samples = audio(root / f'fitted-{label}.mp4')
+    assert abs(len(samples) / rate - 60) < .05
+    for at, expected in [(7.8, 0), (8.2, 880), (15.8, 880), (16.2, 0),
+                         (50.2, 880), (58.1, 880), (58.6, 1320), (59.8, 1320)]:
+        for hz in [880, 1320]:
+            assert (magnitude(samples, at, hz) > .04) == (expected == hz), (label, at, hz, magnitude(samples, at, hz))
+        assert magnitude(samples, at, 220) > .04, ('source pitch', label, at)
+summary['fitToBeat'] = {'rates': [1.25, 1.20], 'testedPitchHz': [880, 1320], 'retainedFinalSourceSeconds': 2}
+
 probe = json.loads(subprocess.check_output([
     'ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(root / 'both-muted-export.mp4'),
 ]))

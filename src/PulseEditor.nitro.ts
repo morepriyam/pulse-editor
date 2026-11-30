@@ -79,6 +79,8 @@ export interface VoiceoverAudio {
   timelineStartMs: number;
   sourceStartMs: number;
   sourceEndMs: number;
+  /** Pitch-preserving narration rate from 1 through 1.25. Defaults to 1. */
+  playbackRate?: number;
 }
 
 export interface MergeOptions {

@@ -62,7 +62,7 @@ namespace margelo::nitro::pulseeditor {
   public:
     // Methods
     std::shared_ptr<Promise<void>> prepareVoiceover() override;
-    std::shared_ptr<Promise<double>> startVoiceover() override;
+    std::shared_ptr<Promise<double>> startVoiceover(std::optional<bool> allowEndOverrun) override;
     std::shared_ptr<Promise<VoiceoverTake>> stopVoiceover() override;
     void cancelVoiceover() override;
     void play() override;

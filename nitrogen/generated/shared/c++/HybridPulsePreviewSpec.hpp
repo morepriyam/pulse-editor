@@ -30,6 +30,7 @@ namespace margelo::nitro::pulseeditor { struct PreviewStats; }
 #include <functional>
 #include "PreviewStatus.hpp"
 #include <NitroModules/Promise.hpp>
+#include <optional>
 #include "VoiceoverTake.hpp"
 #include <string>
 #include "PreviewStats.hpp"
@@ -73,7 +74,7 @@ namespace margelo::nitro::pulseeditor {
     public:
       // Methods
       virtual std::shared_ptr<Promise<void>> prepareVoiceover() = 0;
-      virtual std::shared_ptr<Promise<double>> startVoiceover() = 0;
+      virtual std::shared_ptr<Promise<double>> startVoiceover(std::optional<bool> allowEndOverrun) = 0;
       virtual std::shared_ptr<Promise<VoiceoverTake>> stopVoiceover() = 0;
       virtual void cancelVoiceover() = 0;
       virtual void play() = 0;

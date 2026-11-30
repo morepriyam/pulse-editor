@@ -500,7 +500,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     it.reject(UnsupportedOperationException("Voiceover recording is currently available on iOS."))
   }
 
-  override fun startVoiceover(): Promise<Double> = Promise<Double>().also {
+  override fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double> = Promise<Double>().also {
     it.reject(UnsupportedOperationException("Voiceover recording is currently available on iOS."))
   }
 

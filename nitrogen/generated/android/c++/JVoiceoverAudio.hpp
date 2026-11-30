@@ -10,6 +10,7 @@
 #include <fbjni/fbjni.h>
 #include "VoiceoverAudio.hpp"
 
+#include <optional>
 #include <string>
 
 namespace margelo::nitro::pulseeditor {
@@ -39,11 +40,14 @@ namespace margelo::nitro::pulseeditor {
       double sourceStartMs = this->getFieldValue(fieldSourceStartMs);
       static const auto fieldSourceEndMs = clazz->getField<double>("sourceEndMs");
       double sourceEndMs = this->getFieldValue(fieldSourceEndMs);
+      static const auto fieldPlaybackRate = clazz->getField<jni::JDouble>("playbackRate");
+      jni::local_ref<jni::JDouble> playbackRate = this->getFieldValue(fieldPlaybackRate);
       return VoiceoverAudio(
         uri->toStdString(),
         timelineStartMs,
         sourceStartMs,
-        sourceEndMs
+        sourceEndMs,
+        playbackRate != nullptr ? std::make_optional(playbackRate->value()) : std::nullopt
       );
     }
 
@@ -53,7 +57,7 @@ namespace margelo::nitro::pulseeditor {
      */
     [[maybe_unused]]
     static jni::local_ref<JVoiceoverAudio::javaobject> fromCpp(const VoiceoverAudio& value) {
-      using JSignature = JVoiceoverAudio(jni::alias_ref<jni::JString>, double, double, double);
+      using JSignature = JVoiceoverAudio(jni::alias_ref<jni::JString>, double, double, double, jni::alias_ref<jni::JDouble>);
       static const auto clazz = javaClassStatic();
       static const auto create = clazz->getStaticMethod<JSignature>("fromCpp");
       return create(
@@ -61,7 +65,8 @@ namespace margelo::nitro::pulseeditor {
         jni::make_jstring(value.uri),
         value.timelineStartMs,
         value.sourceStartMs,
-        value.sourceEndMs
+        value.sourceEndMs,
+        value.playbackRate.has_value() ? jni::JDouble::valueOf(value.playbackRate.value()) : nullptr
       );
     }
   };
