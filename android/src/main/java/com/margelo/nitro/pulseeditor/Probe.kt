@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.inspector.MetadataRetriever
+import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.await
@@ -29,7 +30,9 @@ object Probe {
   suspend fun read(context: Context, uri: String): ProbeResult = load(context, uri).result
 
   suspend fun load(context: Context, uri: String): Probed {
-    MetadataRetriever.Builder(context, MediaItem.fromUri(mediaUri(uri))).build().use { retriever ->
+    MetadataRetriever.Builder(context, MediaItem.fromUri(mediaUri(uri)))
+      .setMediaSourceFactory(PulseExtractorsFactory.probeSourceFactory(context))
+      .build().use { retriever ->
       val groups = retriever.retrieveTrackGroups().await()
       val durationUs = retriever.retrieveDurationUs().await()
       val formats = (0 until groups.length).map { groups[it].getFormat(0) }

@@ -10,6 +10,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.muxer.Muxer
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
@@ -22,6 +23,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.TransformationRequest
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -172,8 +174,11 @@ internal object Transcode {
       .setVideoMimeType(MimeTypes.VIDEO_H264)
       .setAudioMimeType(MimeTypes.AUDIO_AAC)
       .setAssetLoaderFactory(
-        settings.bitmapLoader?.let { DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, /* mediaSourceFactory= */ null, it) }
-          ?: DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, /* logSessionId= */ null),
+        // Media3's extractors plus CAF (narration takes from iOS); the image loader is used only for image clips.
+        DefaultAssetLoaderFactory(
+          context, decoders, Clock.DEFAULT, PulseExtractorsFactory.mediaSourceFactory(context),
+          settings.bitmapLoader ?: DataSourceBitmapLoader.Builder(context).build(),
+        ),
       )
       .setEncoderFactory(encoders)
       .setMuxerFactory(muxers(settings))
