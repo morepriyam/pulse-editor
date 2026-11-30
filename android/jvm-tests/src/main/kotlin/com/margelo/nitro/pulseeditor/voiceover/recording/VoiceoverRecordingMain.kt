@@ -271,6 +271,13 @@ object VoiceoverRecordingMain {
       val twice = VoiceoverInput(rate)
       twice.arm(MemorySink())
       check(runCatching { twice.arm(MemorySink()) }.isFailure, s, "a second press while armed is refused")
+      twice.onChunk(chunk(0, chunkFrames), chunkFrames, ANCHOR)
+      val dropped = MemorySink()
+      twice.abandon()
+      check(!twice.busy && twice.hasInput, s, "an abandoned take frees the input and keeps it warm")
+      twice.arm(dropped)
+      twice.abandon()
+      check(dropped.closed, s, "an abandoned take's file is closed")
       twice.reset()
       check(!twice.busy && !twice.hasInput, s, "cancel forgets the take and the input")
     }

@@ -89,6 +89,15 @@ class VoiceoverInput(
     }
   }
 
+  /** Drop an armed or running take (released before it could be placed); the input stays warm. */
+  @Synchronized
+  fun abandon() {
+    take?.let { runCatching { it.finish() } }
+    armedSink?.let { runCatching { it.close() } }
+    take = null
+    armedSink = null
+  }
+
   /** Cancel: close (and forget) an armed or running take and the kept chunks. Files are the caller's. */
   @Synchronized
   fun reset() {
