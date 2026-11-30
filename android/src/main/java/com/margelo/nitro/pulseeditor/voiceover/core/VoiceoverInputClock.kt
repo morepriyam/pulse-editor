@@ -10,9 +10,9 @@ import kotlin.math.roundToLong
  *
  * Each timestamp is a point on the input's sample line. The line is kept while new points fall
  * within [jitterNs] of it, so timestamp jitter never reaches the samples' continuity check
- * (VoiceoverSamples, 1 ms); a point further off moves the line there. A slow sample-clock drift
- * then shows as steps of at most [jitterNs], inside that check; a real gap (lost input) shows as
- * a step past it and fails the take.
+ * (VoiceoverSamples, 1 ms). A point further off moves the line by the excess only: a slow
+ * sample-clock drift then shows as steps of microseconds, while a real gap (lost input) still
+ * shows as a step of the gap less [jitterNs] and fails the take.
  */
 class VoiceoverInputClock(val sampleRate: Double, private val jitterNs: Long = 500_000) {
   private var baseFrame = 0L
@@ -21,10 +21,17 @@ class VoiceoverInputClock(val sampleRate: Double, private val jitterNs: Long = 5
     private set
 
   fun update(framePosition: Long, nanoTime: Long) {
-    if (valid && abs(nsAt(framePosition) - nanoTime) <= jitterNs) return
+    if (!valid) {
+      baseFrame = framePosition
+      baseNs = nanoTime
+      valid = true
+      return
+    }
+    val predicted = nsAt(framePosition)
+    val error = nanoTime - predicted
+    if (abs(error) <= jitterNs) return
     baseFrame = framePosition
-    baseNs = nanoTime
-    valid = true
+    baseNs = predicted + error - (if (error > 0) jitterNs else -jitterNs)
   }
 
   /** The monotonic time, in ns, at which [frame] was captured. */

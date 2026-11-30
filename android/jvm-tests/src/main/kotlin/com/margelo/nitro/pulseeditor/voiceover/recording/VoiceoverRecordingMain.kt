@@ -289,8 +289,9 @@ object VoiceoverRecordingMain {
    * the app never read). Each 5 ms read polls a timestamp for a frame ~10 ms back, off by up to
    * [jitterMs].
    */
-  private fun clock(rate: Double, ppm: Double, jitterMs: Double, seconds: Double, lostAt: Long = -1, lostMs: Double = 0.0):
-    Triple<Result<VoiceoverSamples.Finished>?, Double, Int> {
+  private class ClockRun(val result: Result<VoiceoverSamples.Finished>?, val worstMs: Double, val steps: Int, val largestStepMs: Double)
+
+  private fun clock(rate: Double, ppm: Double, jitterMs: Double, seconds: Double, lostAt: Long = -1, lostMs: Double = 0.0): ClockRun {
     val t0Ns = 12_345_000_000_000L
     fun trueNs(n: Long): Double = t0Ns + n * 1e9 / (rate * (1 + ppm * 1e-6)) + (if (lostAt in 0..n) lostMs * 1e6 else 0.0)
     val random = Random(42)
@@ -302,6 +303,7 @@ object VoiceoverRecordingMain {
     var begun = false
     var worstMs = 0.0
     var steps = 0
+    var largestStepMs = 0.0
     var previousEnd = Double.NaN
     var n = 0L
     val end = (seconds * rate).toLong()
@@ -311,7 +313,10 @@ object VoiceoverRecordingMain {
       val hostNs = clock.nsAt(n)
       val host = hostNs / 1e9
       worstMs = max(worstMs, abs(hostNs - trueNs(n)) / 1e6)
-      if (!previousEnd.isNaN() && abs(host - previousEnd) > 1e-9) steps++
+      if (!previousEnd.isNaN() && abs(host - previousEnd) > 1e-9) {
+        steps++
+        largestStepMs = max(largestStepMs, abs(host - previousEnd) * 1000)
+      }
       previousEnd = host + chunkFrames / rate
       if (!begun) {
         input.begin(host + 0.0007)
@@ -321,24 +326,28 @@ object VoiceoverRecordingMain {
       input.onChunk(chunk(n, chunkFrames), chunkFrames, host)
       n += chunkFrames
     }
-    return Triple(input.finishIfDelivered(force = true), worstMs, steps)
+    return ClockRun(input.finishIfDelivered(force = true), worstMs, steps, largestStepMs)
   }
 
   private fun clocks() {
     val s = "clock"
     for (rate in RATES) {
       val r = rate.toInt()
-      val (steady, steadyWorst, steadySteps) = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0)
-      check(steady?.isSuccess == true, s, "$r Hz, 0.3 ms timestamp jitter, 60 s: the take passes") { "${steady?.exceptionOrNull()}" }
-      same(s, "$r Hz, jitter alone never moves the line", steadySteps, 0)
-      check(steadyWorst <= 0.31, s, "$r Hz, jitter: every read within 0.3 ms of its true time") { "$steadyWorst ms" }
+      val steady = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0)
+      check(steady.result?.isSuccess == true, s, "$r Hz, 0.3 ms timestamp jitter, 60 s: the take passes") { "${steady.result?.exceptionOrNull()}" }
+      same(s, "$r Hz, jitter alone never moves the line", steady.steps, 0)
+      check(steady.worstMs <= 0.31, s, "$r Hz, jitter: every read within 0.3 ms of its true time") { "${steady.worstMs} ms" }
       for (ppm in listOf(50.0, -80.0)) {
-        val (drift, worst, steps) = clock(rate, ppm = ppm, jitterMs = 0.3, seconds = 60.0)
-        check(drift?.isSuccess == true, s, "$r Hz, $ppm ppm sample-clock drift + jitter, 60 s: the take passes") { "${drift?.exceptionOrNull()}" }
-        check(worst <= 0.85, s, "$r Hz, $ppm ppm: every read within 0.85 ms of its true time ($steps steps)") { "$worst ms" }
+        for (jitter in listOf(0.3, 0.7)) {
+          val drift = clock(rate, ppm = ppm, jitterMs = jitter, seconds = 60.0)
+          val name = "$r Hz, $ppm ppm drift + $jitter ms jitter, 60 s"
+          check(drift.result?.isSuccess == true, s, "$name: the take passes") { "${drift.result?.exceptionOrNull()}" }
+          check(drift.worstMs <= 0.5 + jitter + 0.05, s, "$name: every read within ${0.5 + jitter} ms of its true time") { "${drift.worstMs} ms" }
+          check(drift.largestStepMs <= jitter, s, "$name: the line moves in steps under the jitter (${drift.steps} steps)") { "${drift.largestStepMs} ms" }
+        }
       }
-      val (lost, _, _) = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 5.0)
-      same(s, "$r Hz, a lost 5 ms read at 30 s fails the take (code 5)", (lost?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      val lost = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 5.0)
+      same(s, "$r Hz, a lost 5 ms read at 30 s fails the take (code 5)", (lost.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
     }
     val c = VoiceoverInputClock(48_000.0)
     check(!c.valid, s, "no line before the first timestamp")

@@ -24,6 +24,7 @@ import com.margelo.nitro.pulseeditor.voiceover.core.WavWriter
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * The microphone stays running while the voiceover tool is open (ios/VoiceoverCapture.swift). A
@@ -94,8 +95,17 @@ internal class VoiceoverCapture(
    */
   @SuppressLint("MissingPermission")
   fun prepare(done: (Throwable?) -> Unit) {
-    if (prepared && running && input.hasInput) {
-      done(null)
+    if (prepared && running) {
+      if (input.hasInput) {
+        done(null)
+      } else {
+        // Already opening: wait with the earlier caller.
+        val earlier = readyWaiter
+        readyWaiter = { error ->
+          earlier?.invoke(error)
+          done(error)
+        }
+      }
       return
     }
     // A failed re-arm or stopped input must release its recorder before opening another.
@@ -156,7 +166,11 @@ internal class VoiceoverCapture(
         if (n == 0) continue
         val first = framesRead
         framesRead += n
-        if (r.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) clock.update(stamp.framePosition, stamp.nanoTime)
+        // Some inputs report a zero or stale time while starting: only a recent one is a point on the line.
+        if (r.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS &&
+          stamp.nanoTime > 0 && abs(stamp.nanoTime - System.nanoTime()) < STAMP_MAX_AGE_NS) {
+          clock.update(stamp.framePosition, stamp.nanoTime)
+        }
         // Before the input's first timestamp a read has no capture time: it can't be placed.
         if (!clock.valid) continue
         input.onChunk(chunk, n, clock.nsAt(first) / 1e9)
@@ -344,6 +358,7 @@ internal class VoiceoverCapture(
     const val CHUNK_FRAMES = SAMPLE_RATE / 200
     const val READY_TIMEOUT_MS = 2_000L
     const val FINISH_TIMEOUT_MS = 1_000L
+    const val STAMP_MAX_AGE_NS = 1_000_000_000L
 
     fun noInput() = VoiceoverError(1, "The microphone has no usable input.")
     fun notReady() = VoiceoverError(2, "The microphone is not ready. Reopen Voiceover and try again.")

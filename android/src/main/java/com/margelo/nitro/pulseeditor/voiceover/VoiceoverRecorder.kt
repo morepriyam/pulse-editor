@@ -10,6 +10,7 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.common.LifecycleState
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
+import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverCaptureWindow
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverError
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverFileOwnership
@@ -52,6 +53,8 @@ internal class VoiceoverRecorder(
   private val host: VoiceoverHost,
   newFile: () -> File,
 ) {
+  /** The app's context: a view's ThemedReactContext never updates its own lifecycle state. */
+  private val app: ReactContext = (context as? ThemedReactContext)?.reactApplicationContext ?: context
   private val capture = VoiceoverCapture(context, main, newFile).also { it.onInterrupted = { interrupt() } }
   private var generation = 0
   private var recording = false
@@ -105,7 +108,7 @@ internal class VoiceoverRecorder(
   }
 
   init {
-    context.addLifecycleEventListener(lifecycle)
+    app.addLifecycleEventListener(lifecycle)
   }
 
   // MARK: The preview's methods
@@ -223,7 +226,7 @@ internal class VoiceoverRecorder(
   /** The view is going away. */
   fun onDrop() {
     release(discardCompleted = true)
-    context.removeLifecycleEventListener(lifecycle)
+    app.removeLifecycleEventListener(lifecycle)
   }
 
   // MARK: Takes
@@ -340,7 +343,7 @@ internal class VoiceoverRecorder(
       done(true)
       return
     }
-    val activity = context.currentActivity as? PermissionAwareActivity
+    val activity = app.currentActivity as? PermissionAwareActivity
     if (activity == null) {
       done(false)
       return
@@ -357,7 +360,7 @@ internal class VoiceoverRecorder(
 
   /** The permission dialog pauses the activity: open the microphone once it's back in front. */
   private fun whenResumed(block: () -> Unit) {
-    if (context.lifecycleState == LifecycleState.RESUMED) block() else onResume = block
+    if (app.lifecycleState == LifecycleState.RESUMED) block() else onResume = block
   }
 
   private companion object {
