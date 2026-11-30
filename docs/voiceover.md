@@ -1,4 +1,4 @@
-# Voiceover prototype (iOS)
+# Voiceover prototype (iOS recording; iOS and Android playback)
 
 `PulsePreview` records draft-level narration while playing its existing timeline. The host
 owns the saved media and take list; recording never edits, splits or reorders video clips.
@@ -43,8 +43,29 @@ Preview and export take the same `MergeOptions.voiceover` entries
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
 clip boundaries and overlap. The native mix accepts rates from 1 through 1.25, defaulting to 1.
 It plays the trimmed source interval at the requested rate with spectral pitch preservation.
-The host calculates the rate and persists the fit choice. Android capture rejects as unsupported; Android preview/export
-reject active narration rather than silently dropping it.
+The host calculates the rate and persists the fit choice. Android capture rejects as unsupported.
+
+### Android preview and export
+
+Android plays and exports the same `MergeOptions.voiceover` entries, so a draft made on an
+iPhone previews and exports with its narration:
+
+- **Reading takes.** iOS takes are linear PCM CAF files (48 kHz mono Float32). A small Media3
+  extractor (`media/CafExtractor.kt`) reads them as 16-bit PCM for the preview's
+  CompositionPlayer, Transformer (merge), the probe and `extractAudio`. Compressed CAF is refused.
+- **Placement.** `voiceover/NarrationLanes.kt` applies the iOS rules: the same validation, a take
+  at or after the picture's end skipped, each take clamped to the picture's end in source time
+  and to its file's length. It then packs takes that don't overlap into lanes. Each lane is an
+  audio-only sequence of gaps and takes as long as the picture, and overlapping takes go to
+  separate lanes and mix.
+- **Preview.** Each take is clipped to its window and retimed at its rate with pitch kept.
+  `voiceoverMuted` adds no lanes; `sourceMuted` drops the clips' sound and keeps the lanes.
+- **Export.** A take is read from its file's start and cut exactly by `TrimAudioProcessor`, as a
+  clip's sound is. Both the join and the encode work, and either way one AAC track carries the
+  mix.
+
+`NarrationLanes` and the CAF header parser are plain Kotlin, checked on a JVM with
+`gradle --offline -q -p android/jvm-tests run`.
 
 ## Timing evidence
 
