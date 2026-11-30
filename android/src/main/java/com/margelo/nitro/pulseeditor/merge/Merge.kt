@@ -72,9 +72,13 @@ object Merge {
 
   /**
    * The narration lanes to mix ([NarrationLanes]), none when it's muted or there's none. Each take's
-   * file is probed for its length (the part past it is left out, as on iOS).
+   * file is probed (by `probe` when given: it runs on the IO pool, in parallel) for its length: the part past
+   * it is left out, as on iOS.
    */
-  internal suspend fun narration(context: Context, options: MergeOptions, pictureUs: Long): List<List<NarrationStep>> {
+  internal suspend fun narration(
+    context: Context, options: MergeOptions, pictureUs: Long,
+    probe: (suspend (String) -> ProbeResult)? = null,
+  ): List<List<NarrationStep>> {
     if (options.voiceoverMuted == true) return emptyList()
     val takes = options.voiceover?.toList().orEmpty()
     if (takes.isEmpty()) return emptyList()
@@ -82,7 +86,7 @@ object Merge {
       takes.mapIndexed { i, take ->
         async(Dispatchers.IO) {
           try {
-            Probe.read(context, take.uri)
+            probe?.invoke(take.uri) ?: Probe.read(context, take.uri)
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {

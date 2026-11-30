@@ -78,7 +78,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private var player: CompositionPlayer? = null
-  private val probes = HashMap<String, ProbeResult>()
+  /** Probed clips and narration takes, by URI (narration takes are probed in parallel on the IO pool). */
+  private val probes = java.util.concurrent.ConcurrentHashMap<String, ProbeResult>()
   private var build: Job? = null
   private var changed = false
   private var durationMs = 0.0
@@ -226,15 +227,13 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     build = scope.launch {
       try {
         val media = withContext(Dispatchers.IO) {
-          list.map { clip -> probes.getOrPut(clip.uri) { Probe.read(context, clip.uri) } }.also(::logDecoders)
+          list.map { clip -> probe(clip.uri) }.also(::logDecoders)
         }
-        // Narration lanes, as merge mixes them (none when muted).
+        // Narration lanes, as merge mixes them (none when muted); each take file probed once.
         val pictureUs = list.zip(media).sumOf { (c, m) -> (com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m) * 1000).roundToLong() }
-        val narration = Merge.narration(context, options, pictureUs)
-        val fileDurationsUs = withContext(Dispatchers.IO) {
-          narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
-            .associateWith { uri -> (Probe.read(context, uri).durationMs * 1000).roundToLong() }
-        }
+        val narration = Merge.narration(context, options, pictureUs) { probe(it) }
+        val fileDurationsUs = narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
+          .associateWith { uri -> ((probes[uri]?.durationMs ?: -1.0) * 1000).roundToLong() }.filterValues { it > 0 }
         val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
@@ -284,6 +283,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       }
     }
   }
+
+  /** A clip or narration take, probed once. */
+  private suspend fun probe(uri: String): ProbeResult = probes[uri] ?: Probe.read(context, uri).also { probes[uri] = it }
 
   /**
    * Bench: the decoder ExoPlayer's default selector puts first for each clip codec, once per
