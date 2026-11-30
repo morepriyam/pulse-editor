@@ -61,10 +61,18 @@ object MergePlan {
       fun at(i: Long): Long = if (fps != null) (i * 1_000_000 / fps).toLong() else i
       val first = index(clip.startMs)
       startUs = at(first)
+      endUs = minOf(at(maxOf(index(clip.endMs), first + 1)), durUs)
+      // A start in the video's last half frame (a split a few ms before a clip's end, as 2.8 and
+      // 2.9 save) rounds onto the end itself. Play it as the last frame, as a trim inside one
+      // frame is that frame, instead of failing the whole timeline (#365, as iOS Join.trimRange).
+      // A start at or past the end still throws.
+      if (startUs >= durUs && clip.startMs < media.durationMs) {
+        startUs = maxOf(0L, if (fps != null) at(first - 1) else durUs - 1000)
+        endUs = durUs
+      }
       if (startUs >= durUs) {
         throw MergeException("The trim starts at ${clip.startMs.toInt()} ms, past the end of the video (${media.durationMs.toInt()} ms).")
       }
-      endUs = minOf(at(maxOf(index(clip.endMs), first + 1)), durUs)
     }
     val lengthUs = floor((endUs - startUs) / clip.speed / 1000 + 1e-6).toLong() * 1000
     endUs = startUs + (lengthUs * clip.speed).roundToLong()
