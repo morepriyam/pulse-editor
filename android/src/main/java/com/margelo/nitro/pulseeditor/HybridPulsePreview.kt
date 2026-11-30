@@ -28,12 +28,15 @@ import androidx.media3.transformer.CompositionPlayer
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import com.margelo.nitro.pulseeditor.merge.Merge
 import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import com.margelo.nitro.pulseeditor.voiceover.NarrationStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -222,13 +225,17 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     build?.cancel()
     build = scope.launch {
       try {
-        if (options.voiceoverMuted != true && !options.voiceover.isNullOrEmpty()) {
-          throw IllegalStateException("Voiceover playback is currently supported on iOS only.")
-        }
         val media = withContext(Dispatchers.IO) {
           list.map { clip -> probes.getOrPut(clip.uri) { Probe.read(context, clip.uri) } }.also(::logDecoders)
         }
-        val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps)
+        // Narration lanes, as merge mixes them (none when muted).
+        val pictureUs = list.zip(media).sumOf { (c, m) -> (com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m) * 1000).roundToLong() }
+        val narration = Merge.narration(context, options, pictureUs)
+        val fileDurationsUs = withContext(Dispatchers.IO) {
+          narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
+            .associateWith { uri -> (Probe.read(context, uri).durationMs * 1000).roundToLong() }
+        }
+        val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
           val length = com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m)
@@ -312,6 +319,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   private fun ensurePlayer(): CompositionPlayer = player ?: CompositionPlayer.Builder(context.applicationContext)
     .setLooper(Looper.getMainLooper())
+    // Media3's extractors plus CAF (narration takes from iOS).
+    .setMediaSourceFactory(PulseExtractorsFactory.mediaSourceFactory(context.applicationContext))
     // Local files: start after 100 ms of media instead of the default second.
     .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(500, 3_000, 100, 200).build())
     .build()
