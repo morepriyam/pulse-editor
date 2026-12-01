@@ -14,6 +14,10 @@ import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverCaptureWindow
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverError
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverFileOwnership
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch.Companion.SETTLE_NS
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch.Companion.UNSET
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch.Companion.WATCH_MS
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverTiming
 import java.io.File
 import kotlin.math.min
@@ -41,9 +45,10 @@ internal class VoiceoverTaken(val uri: String, val take: VoiceoverTiming.Take)
  *
  * The anchor. iOS starts the player at the press's host time, so the press is the anchor. Media3
  * has no start-at-host-time: the press calls play(), and the anchor (the monotonic time at which
- * the picture showed the start) comes from the first moving frame's release time
- * (VideoFrameMetadataListener) plus the time from release to the screen ([DISPLAY_LATENCY_NS]).
- * The microphone's kept reads cover the gap (VoiceoverInput).
+ * the picture showed the start) comes from the moving frames' release times
+ * (VideoFrameMetadataListener) plus the time from release to the screen ([DISPLAY_LATENCY_NS]),
+ * settled over the first second of moving picture ([SETTLE_NS]). The microphone's kept reads
+ * cover the gap (VoiceoverInput).
  *
  * Everything runs on [main], where the player lives.
  */
@@ -63,6 +68,12 @@ internal class VoiceoverRecorder(
   private var pressNs = 0L
   private var anchorNs = UNSET
   private var firstFrameNs = UNSET
+  /** The newest frame released while recording: its time, when it's on screen, and the gap to it. */
+  private var framePtsUs = 0L
+  private var frameShownNs = UNSET
+  private var frameGapMs = 0.0
+  /** Each moving frame's estimate of the anchor until it settles: when it's shown, the estimate. */
+  private val anchorEstimates = ArrayList<Pair<Long, Long>>()
   private var startMs = 0.0
   /** The player's volume before a take muted it (monitoring is off while recording). */
   private var heldVolume: Float? = null
@@ -87,19 +98,23 @@ internal class VoiceoverRecorder(
     override fun onHostDestroy() = release(discardCompleted = true)
   }
 
+  /** The take's stall decisions, at the composition's frame rate. */
+  private var stalls = VoiceoverStallWatch(30.0)
+
   /** While playing: the picture keeps to the capture clock, and its first moving frame comes. */
   private val watchdog = object : Runnable {
     override fun run() {
       if (!recording) return
       val p = host.player ?: return
       val now = System.nanoTime()
+      // A fit take whose picture ended before settling: settle on the frames shown.
+      if (anchorNs == UNSET && p.playbackState == Player.STATE_ENDED) settleAnchor(ended = true)
       if (anchorNs == UNSET) {
-        if (now - pressNs > ANCHOR_TIMEOUT_NS) {
+        if (stalls.anchorLate(now, pressNs, firstFrameNs)) {
           interrupt(STALLED)
           return
         }
-      } else if (p.isPlaying &&
-        VoiceoverTiming.drifted(pictureMs(p), startMs, (now - anchorNs) / 1e6, host.fps)) {
+      } else if (p.isPlaying && stalls.tick(pictureMs(p, now), startMs, (now - anchorNs) / 1e6)) {
         interrupt(STALLED)
         return
       }
@@ -162,6 +177,9 @@ internal class VoiceoverRecorder(
     startMs = start
     anchorNs = UNSET
     firstFrameNs = UNSET
+    frameShownNs = UNSET
+    anchorEstimates.clear()
+    stalls = VoiceoverStallWatch(host.fps)
     heldVolume = heldVolume ?: p.volume
     p.volume = 0f
     recording = true
@@ -190,17 +208,44 @@ internal class VoiceoverRecorder(
 
   /** A frame released on its way to the screen (VideoFrameMetadataListener), on main. */
   fun onFrame(presentationTimeUs: Long, releaseTimeNs: Long) {
-    if (!recording || anchorNs != UNSET) return
-    if (!VoiceoverTiming.isMovingFrame(presentationTimeUs, releaseTimeNs, startMs, pressNs)) return
-    anchorNs = VoiceoverTiming.anchorNs(releaseTimeNs, presentationTimeUs, startMs, DISPLAY_LATENCY_NS)
-    firstFrameNs = releaseTimeNs + DISPLAY_LATENCY_NS
-    capture.begin(anchorNs / 1e9)
+    if (!recording) return
+    if (firstFrameNs == UNSET) {
+      if (!VoiceoverTiming.isMovingFrame(presentationTimeUs, releaseTimeNs, startMs, pressNs)) return
+      firstFrameNs = releaseTimeNs + DISPLAY_LATENCY_NS
+      frameGapMs = 0.0
+    } else if (presentationTimeUs > framePtsUs) {
+      frameGapMs = min(MAX_FRAME_GAP_MS, (presentationTimeUs - framePtsUs) / 1000.0)
+    }
+    framePtsUs = presentationTimeUs
+    frameShownNs = releaseTimeNs + DISPLAY_LATENCY_NS
+    if (anchorNs != UNSET) return
+    anchorEstimates += frameShownNs to VoiceoverTiming.anchorNs(releaseTimeNs, presentationTimeUs, startMs, DISPLAY_LATENCY_NS)
+    if (stalls.settleDue(frameShownNs, firstFrameNs, ended = false)) settleAnchor(ended = false)
+  }
+
+  /**
+   * The take's anchor from the frames so far (VoiceoverTiming.settledAnchorNs); its samples start
+   * there. Once [SETTLE_NS] of picture has been shown, a picture that shifted meanwhile cancels
+   * the take; a take released (or a picture ended) sooner settles on what it has.
+   */
+  private fun settleAnchor(ended: Boolean) {
+    if (anchorNs != UNSET || anchorEstimates.isEmpty()) return
+    val anchor = VoiceoverTiming.settledAnchorNs(anchorEstimates, firstFrameNs, SETTLE_NS)
+    if (!ended && stalls.shiftedWhileSettling(anchorEstimates, firstFrameNs, anchor)) {
+      interrupt(STALLED)
+      return
+    }
+    anchorNs = anchor
+    anchorEstimates.clear()
+    capture.begin(anchor / 1e9)
   }
 
   fun onPlayingChanged(isPlaying: Boolean) {
     if (!recording || isPlaying) return
     val p = host.player ?: return
     if (p.playbackState == Player.STATE_ENDED || p.currentPosition >= host.durationMs - 1) {
+      // The picture ended before the anchor settled (a take started in the final beat).
+      settleAnchor(ended = true)
       // Keep the microphone on its clock until release: JS needs the whole take to tell a small
       // overrun from a phrase too long to fit.
       if (allowsOverrun) return
@@ -231,10 +276,10 @@ internal class VoiceoverRecorder(
 
   // MARK: Takes
 
-  /** The picture on screen: the player's position less the time a released frame takes to show. */
-  private fun pictureMs(p: Player): Double =
+  /** The picture on screen at [nowNs], from the frames released since the anchor. */
+  private fun pictureMs(p: Player, nowNs: Long): Double =
     if (p.playbackState == Player.STATE_ENDED) host.durationMs
-    else min(host.durationMs, p.currentPosition - DISPLAY_LATENCY_NS / 1e6)
+    else min(host.durationMs, VoiceoverTiming.pictureMs(framePtsUs, frameShownNs, nowNs, maxOf(1000 / maxOf(1.0, host.fps), frameGapMs)))
 
   private fun finish() {
     if (!recording) return
@@ -243,6 +288,8 @@ internal class VoiceoverRecorder(
     main.removeCallbacks(watchdog)
     p?.pause()
     val now = System.nanoTime()
+    // Released before the picture settled: the frames so far place the take.
+    settleAnchor(ended = true)
     val anchor = anchorNs
     if (p == null || anchor == UNSET) {
       // Released before the picture moved: there is nothing to place. The microphone stays warm.
@@ -253,8 +300,9 @@ internal class VoiceoverRecorder(
     }
     val duration = host.durationMs
     val elapsedMs = (now - anchor) / 1e6
-    val end = VoiceoverCaptureWindow.endMs(pictureMs(p), duration, startMs, elapsedMs, allowsOverrun)
-    if (VoiceoverTiming.stalledAtStop(end, duration, startMs, elapsedMs, host.fps)) {
+    val picture = pictureMs(p, now)
+    val end = VoiceoverCaptureWindow.endMs(picture, duration, startMs, elapsedMs, allowsOverrun)
+    if (end < duration - 1 && stalls.atRelease(picture, startMs, elapsedMs)) {
       stopping = true
       interrupt(STALLED)
       return
@@ -364,10 +412,8 @@ internal class VoiceoverRecorder(
   }
 
   private companion object {
-    const val UNSET = Long.MIN_VALUE
-    const val WATCH_MS = 83L
-    /** No moving frame this long after the press: playback stalled. */
-    const val ANCHOR_TIMEOUT_NS = 1_000_000_000L
+    /** The longest a frame is expected to stay up (a 10 fps clip) before the picture counts as held. */
+    const val MAX_FRAME_GAP_MS = 100.0
     /**
      * From a frame's release time to it being on screen: the effects pipeline, the TextureView's
      * draw and composition. TODO-measure (M5 loopback lip-sync test, issue #26 risk 1): one 60 Hz

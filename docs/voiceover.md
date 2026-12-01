@@ -74,11 +74,34 @@ above apply, with these differences:
   and holds transient exclusive audio focus. Each chunk's capture time comes from
   `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)`, the clock of `System.nanoTime` and Media3's
   frame release times. Takes are WAV files (`cacheDir/pulse-editor/voiceover-<uuid>.wav`).
-- **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and the
-  anchor is the first moving frame's release time (`VideoFrameMetadataListener`) plus
-  `DISPLAY_LATENCY_NS` (release to screen) in `voiceover/VoiceoverRecorder.kt`. The microphone's
-  reads since the press are kept until the anchor is known. `DISPLAY_LATENCY_NS` is one 60 Hz
-  refresh until the loopback lip-sync test measures it.
+- **Input clock.** `getTimestamp` points jitter: on a Pixel 6a a point arrives every 20 ms, mostly
+  within 0.5 ms of the sample line, with single points up to 4 ms late. `VoiceoverInputClock`
+  moves its line toward each new point by a sixteenth of its error, at most 0.2 ms, so reads stay
+  continuous inside the 1 ms check above. Five points in a row more than 2 ms off on the same
+  side (input the app never read) move the line at once, which fails the take. So on Android a
+  gap in the input fails a take from about 3 ms; a shorter one is absorbed, and the following
+  audio moves back to the line over about half a second.
+- **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and each
+  moving frame's release time (`VideoFrameMetadataListener`) plus `DISPLAY_LATENCY_NS` (release
+  to screen) estimates the anchor in `voiceover/VoiceoverRecorder.kt`. As playback starts, Media3
+  can release the first frames a refresh or a whole frame late and then skip one to catch up, so
+  the anchor is the median of the estimates from the second half of the first second of moving
+  picture (or of all of them for a shorter take). The microphone's reads since the press are kept
+  until the anchor is known. `DISPLAY_LATENCY_NS` is one 60 Hz refresh until the loopback
+  lip-sync test measures it.
+- **Stall check.** The picture is the newest released frame's time, moving on from when it's
+  shown until its successor is due, not `Player.currentPosition`: CompositionPlayer reports the
+  furthest of its sequence players (the narration lanes' among them), which runs tens of
+  milliseconds from the picture as playback starts. Before the anchor settles, a picture that
+  doesn't move within a second of the press, or stops 1.25 s after its first frame, cancels the
+  take, and so does an estimate more than the tolerance from the settled anchor. A take whose
+  picture ends sooner (a fit take started in the final beat) settles on the frames shown. After
+  that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
+  row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two
+  dropped frames can put one tick 50–70 ms off. The release is checked the same way (drifted
+  now and on the last tick) rather than against iOS's one frame. A frame is expected to stay up
+  100 ms at most: a clip slowed to 0.25× holds each frame 133 ms, which uses 33 ms of the
+  tolerance and can be cancelled as stalled (Pulse's speed menu stops at 0.5×).
 - **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
   (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
   microphone with a status error, as an AVAudioSession interruption or route change does on iOS.
@@ -86,7 +109,9 @@ above apply, with these differences:
 
 `voiceover/core` (the capture window, sample selection, input clock, take timing, WAV writer and
 file ownership) is plain Kotlin and runs on a JVM with the vectors of
-`tests/voiceover-samples.swift` and `tests/voiceover-file-ownership.swift`.
+`tests/voiceover-samples.swift` and `tests/voiceover-file-ownership.swift`, plus 66 s of a
+Pixel 6a's own `getTimestamp` points (`android/jvm-tests/src/main/resources`) replayed under ten
+60 s takes.
 
 `NarrationLanes`, the CAF header parser and `voiceover/core` are checked on a JVM, no device:
 

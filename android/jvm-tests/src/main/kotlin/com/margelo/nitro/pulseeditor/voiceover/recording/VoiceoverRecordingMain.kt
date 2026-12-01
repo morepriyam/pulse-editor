@@ -7,7 +7,8 @@
 // The vectors are tests/voiceover-samples.swift's (the capture window, seven takes at 44.1 and
 // 48 kHz in 256-frame chunks, the empty, missing and reordered captures), plus Android's own path:
 // 5 ms reads, the take's anchor known only after the press (VoiceoverInput's kept chunks), the
-// AudioTimestamp line (jitter, drift, a lost read), the take arithmetic, the WAV header and file
+// AudioTimestamp line (jitter, drift, single late points, a lost read, and the Pixel 6a's own
+// timestamps replayed), the take arithmetic, the WAV header and file
 // ownership (tests/voiceover-file-ownership.swift). Prints one line per check (`ok` or
 // `FAIL <section>: <name>: <detail>`), the count, and exits 1 when any check fails.
 
@@ -20,6 +21,7 @@ import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverFileOwnership
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInput
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInputClock
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverSamples
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverTiming
 import com.margelo.nitro.pulseeditor.voiceover.core.WavWriter
 import java.io.File
@@ -287,11 +289,14 @@ object VoiceoverRecordingMain {
    * AudioRecord.getTimestamp through VoiceoverInputClock into one long take. The true capture time
    * of read frame n is T0 + n / (rate · (1 + ppm)), plus [lostMs] from frame [lostAt] on (frames
    * the app never read). Each 5 ms read polls a timestamp for a frame ~10 ms back, off by up to
-   * [jitterMs].
+   * [jitterMs]; every [lateEvery]th one is [lateMs] late instead (the Pixel 6a's single late points).
    */
   private class ClockRun(val result: Result<VoiceoverSamples.Finished>?, val worstMs: Double, val steps: Int, val largestStepMs: Double)
 
-  private fun clock(rate: Double, ppm: Double, jitterMs: Double, seconds: Double, lostAt: Long = -1, lostMs: Double = 0.0): ClockRun {
+  private fun clock(
+    rate: Double, ppm: Double, jitterMs: Double, seconds: Double, lostAt: Long = -1, lostMs: Double = 0.0,
+    lateEvery: Int = 0, lateMs: Double = 0.0,
+  ): ClockRun {
     val t0Ns = 12_345_000_000_000L
     fun trueNs(n: Long): Double = t0Ns + n * 1e9 / (rate * (1 + ppm * 1e-6)) + (if (lostAt in 0..n) lostMs * 1e6 else 0.0)
     val random = Random(42)
@@ -306,10 +311,12 @@ object VoiceoverRecordingMain {
     var largestStepMs = 0.0
     var previousEnd = Double.NaN
     var n = 0L
+    var reads = 0
     val end = (seconds * rate).toLong()
     while (n < end + chunkFrames * 4) {
       val f = max(0L, n + chunkFrames - (rate * 0.01).toLong())
-      clock.update(f, (trueNs(f) + random.nextDouble(-jitterMs, jitterMs) * 1e6).roundToLong())
+      val late = lateEvery > 0 && ++reads % lateEvery == 0
+      clock.update(f, (trueNs(f) + (if (late) lateMs else random.nextDouble(-jitterMs, jitterMs)) * 1e6).roundToLong())
       val hostNs = clock.nsAt(n)
       val host = hostNs / 1e9
       worstMs = max(worstMs, abs(hostNs - trueNs(n)) / 1e6)
@@ -335,7 +342,7 @@ object VoiceoverRecordingMain {
       val r = rate.toInt()
       val steady = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0)
       check(steady.result?.isSuccess == true, s, "$r Hz, 0.3 ms timestamp jitter, 60 s: the take passes") { "${steady.result?.exceptionOrNull()}" }
-      same(s, "$r Hz, jitter alone never moves the line", steady.steps, 0)
+      check(steady.largestStepMs < 0.05, s, "$r Hz, jitter moves the line in steps under 0.05 ms") { "${steady.largestStepMs} ms" }
       check(steady.worstMs <= 0.31, s, "$r Hz, jitter: every read within 0.3 ms of its true time") { "${steady.worstMs} ms" }
       for (ppm in listOf(50.0, -80.0)) {
         for (jitter in listOf(0.3, 0.7)) {
@@ -348,11 +355,105 @@ object VoiceoverRecordingMain {
       }
       val lost = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 5.0)
       same(s, "$r Hz, a lost 5 ms read at 30 s fails the take (code 5)", (lost.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      for (lateMs in listOf(1.5, 4.0, -3.0)) {
+        val spiky = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lateEvery = 97, lateMs = lateMs)
+        val name = "$r Hz, a single point $lateMs ms off every 97 reads, 60 s"
+        check(spiky.result?.isSuccess == true, s, "$name: the take passes") { "${spiky.result?.exceptionOrNull()}" }
+        check(spiky.largestStepMs <= 0.201, s, "$name: steps of at most 0.2 ms") { "${spiky.largestStepMs} ms" }
+        check(spiky.worstMs <= 0.6, s, "$name: every read within 0.6 ms of its true time") { "${spiky.worstMs} ms" }
+      }
+      // Below the 2 ms line test, a short gap is followed (the reads move back to the line over
+      // ~0.5 s); from about 3 ms on, five points in a row are off and the take fails.
+      val small = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 2.5)
+      check(small.result?.isSuccess == true, s, "$r Hz, a 2.5 ms gap is absorbed (the documented limit)") { "${small.result?.exceptionOrNull()}" }
+      val three = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 3.5)
+      same(s, "$r Hz, a 3.5 ms gap fails the take (code 5)", (three.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      val lostRead = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 20.0, lateEvery = 97, lateMs = 4.0)
+      same(s, "$r Hz, a lost 20 ms read among late points fails the take (code 5)", (lostRead.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
     }
     val c = VoiceoverInputClock(48_000.0)
     check(!c.valid, s, "no line before the first timestamp")
     c.update(480, 1_000_000_000)
     same(s, "frame 0 is 10 ms before a timestamp at frame 480", c.nsAt(0), 990_000_000L)
+    c.update(1440, 1_024_000_000)
+    val once = c.nsAt(0)
+    repeat(3) { c.update(1440, 1_024_000_000) }
+    same(s, "the same point polled again leaves the line where it was", c.nsAt(0), once)
+    check(once - 990_000_000L in 1..200_000, s, "one point 4 ms late moves the line by at most 0.2 ms") { "${(once - 990_000_000L) / 1e6} ms" }
+  }
+
+  /**
+   * The Pixel 6a's own AudioRecord.getTimestamp points (resources/pixel6a-audiorecord-timestamps.txt,
+   * 66 s, a point every 20 ms, mostly within 0.5 ms of the sample line, single points up to 4 ms
+   * late) replayed through 5 ms reads as VoiceoverCapture polls them: each read sees the newest
+   * point the device had published by then (it runs ~15 ms ahead of the frames read). Every
+   * 60 s take started along it must pass, and each read's time must stay on the points' own line.
+   */
+  private fun pixelReplay() {
+    val s = "pixel 6a timestamps"
+    val text = checkNotNull(javaClass.getResource("/pixel6a-audiorecord-timestamps.txt")) { "vector missing" }.readText()
+    val points = ArrayList<Pair<Long, Long>>()
+    var position = 0L
+    var nanoTime = 0L
+    for (line in text.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }) {
+      val (dp, dn) = line.trim().split(" ").map { it.toLong() }
+      position += dp
+      nanoTime = if (points.isEmpty()) 30_000_000_000L else nanoTime + dn
+      points += position to nanoTime
+    }
+    // The points' least-squares line: where each frame truly was, as well as the device tells.
+    val n = points.size
+    val mx = points.sumOf { it.first.toDouble() } / n
+    val my = points.sumOf { it.second.toDouble() } / n
+    val slope = points.sumOf { (it.first - mx) * (it.second - my) } / points.sumOf { (it.first - mx) * (it.first - mx) }
+    fun lineNs(frame: Long) = my + (frame - mx) * slope
+    val rate = 48_000.0
+    val chunkFrames = 240
+    val lead = 720L // frames the device's newest point runs ahead of the frames read (as captured)
+    val lastFrame = points.last().first - lead - chunkFrames
+    var passes = 0
+    var worstMs = 0.0
+    var largestStepMs = 0.0
+    // A 60 s take started every 0.5 s of the first 5 s, after 1 s of warm input.
+    for (startAt in 0 until 10) {
+      val clock = VoiceoverInputClock(rate)
+      val input = VoiceoverInput(rate)
+      val sink = MemorySink()
+      var next = 0
+      var frame = 0L
+      var previousEnd = Double.NaN
+      val takeFrom = (rate * (1.0 + startAt * 0.5)).toLong()
+      var armed = false
+      while (frame < lastFrame) {
+        while (next < n && points[next].first <= frame + chunkFrames + lead) {
+          clock.update(points[next].first, points[next].second)
+          next++
+        }
+        // Polled once per read: the same point again leaves the line where it was.
+        if (next > 0) clock.update(points[next - 1].first, points[next - 1].second)
+        if (clock.valid) {
+          val hostNs = clock.nsAt(frame)
+          val host = hostNs / 1e9
+          if (frame >= rate) worstMs = max(worstMs, abs(hostNs - lineNs(frame)) / 1e6)
+          if (!previousEnd.isNaN()) largestStepMs = max(largestStepMs, abs(host - previousEnd) * 1000)
+          previousEnd = host + chunkFrames / rate
+          if (!armed && frame >= takeFrom) {
+            input.arm(sink)
+            input.begin(host)
+            input.requestStop(host + 60.0)
+            armed = true
+          }
+          input.onChunk(chunk(frame, chunkFrames), chunkFrames, host)
+        }
+        frame += chunkFrames
+      }
+      val result = input.finishIfDelivered(force = false)
+      if (result?.isSuccess == true) passes++ else println("        take from ${1.0 + startAt * 0.5} s: ${result?.exceptionOrNull()}")
+    }
+    println("        device replay: largest step ${"%.3f".format(largestStepMs)} ms, worst ${"%.3f".format(worstMs)} ms off the line")
+    same(s, "ten 60 s takes along 66 s of device timestamps all pass", passes, 10)
+    check(largestStepMs < 0.25, s, "reads stay continuous (steps under 0.25 ms)") { "$largestStepMs ms" }
+    check(worstMs < 1.0, s, "every read within 1 ms of the device's sample line") { "$worstMs ms" }
   }
 
   private fun timing() {
@@ -420,11 +521,78 @@ object VoiceoverRecordingMain {
     same(s, "stopHost: the release", VoiceoverTiming.stopHost(10.5, 10.0, 0.0, 600.0), 10.5)
     same(s, "stopHost: the picture's end of the take", VoiceoverTiming.stopHost(10.7, 10.0, 0.0, 600.0), 10.6)
     // Stall at release: max(20 ms, a frame).
-    check(!VoiceoverTiming.stalledAtStop(5000.0, 10_000.0, 2000.0, 3033.0, 30.0), s, "a 33 ms lag at 30 fps is not a stall")
-    check(VoiceoverTiming.stalledAtStop(5000.0, 10_000.0, 2000.0, 3034.0, 30.0), s, "a 34 ms lag at 30 fps is")
-    check(VoiceoverTiming.stalledAtStop(5000.0, 10_000.0, 2000.0, 3021.0, 60.0), s, "a 21 ms lag at 60 fps is")
-    check(!VoiceoverTiming.stalledAtStop(9999.5, 10_000.0, 2000.0, 9000.0, 30.0), s, "never at the picture's end (an overrun)")
-    // While playing: max(50 ms, 1.5 frames).
+    // The settled anchor, from two Pixel 6a takes' frame estimates (ms after the press, a frame
+    // every 33.3 ms): 129.3 for the first nine frames, then a skipped frame and 95.9; 71.6 for ten
+    // frames, then a frame held a refresh and 87.8.
+    fun estimates(firstShownMs: Double, early: Double, earlyFrames: Int, late: Double, frames: Int) =
+      (0 until frames).map { i -> ((firstShownMs + i * 33.333) * 1e6).roundToLong() to ((if (i < earlyFrames) early else late) * 1e6).roundToLong() }
+    val skipped = estimates(163.0, 129.3, 9, 95.9, 31)
+    same(s, "a frame skipped as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(skipped, skipped[0].first, 1_000_000_000), 95_900_000L)
+    val held = estimates(138.3, 71.6, 10, 87.8, 31)
+    same(s, "a frame held a refresh as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(held, held[0].first, 1_000_000_000), 87_800_000L)
+    same(s, "a take released within half a second: the median of its frames", VoiceoverTiming.settledAnchorNs(skipped.take(5), skipped[0].first, 1_000_000_000), 129_300_000L)
+    // A shift while settling: an estimate 60 ms off in the second half cancels; the device
+    // patterns (a frame skipped or held in the first half, 12 ms spread later) don't.
+    val w = VoiceoverStallWatch(30.0)
+    check(!w.shiftedWhileSettling(skipped, skipped[0].first, 95_900_000L), s, "settle: a frame skipped as playback starts is no shift")
+    val spread = estimates(163.0, 88.0, 20, 100.0, 31)
+    check(!w.shiftedWhileSettling(spread, spread[0].first, VoiceoverTiming.settledAnchorNs(spread, spread[0].first, 1_000_000_000)), s, "settle: 12 ms of refresh spread is no shift")
+    val shifted = estimates(163.0, 95.9, 25, 155.9, 31)
+    check(w.shiftedWhileSettling(shifted, shifted[0].first, VoiceoverTiming.settledAnchorNs(shifted, shifted[0].first, 1_000_000_000)), s, "settle: the picture 60 ms later in the second half cancels")
+    // (1) A fit take started in the final beat: the picture ends 0.3 s after its first moving frame.
+    same(s, "settle: not due 0.3 s into the picture", w.settleDue(1_300_000_000, 1_000_000_000, ended = false), false)
+    same(s, "settle: due when the picture ended first (fit take in the final beat)", w.settleDue(1_300_000_000, 1_000_000_000, ended = true), true)
+    same(s, "settle: due after a second of picture", w.settleDue(2_000_000_000, 1_000_000_000, ended = false), true)
+    same(s, "settle: never before a moving frame", w.settleDue(2_000_000_000, VoiceoverStallWatch.UNSET, ended = true), false)
+    // (5) Deadlines before the anchor: no moving frame a second after the press; frames that
+    // stop, 1.25 s after the first. A first frame 0.95 s after the press isn't raced at 2 s.
+    same(s, "deadline: no moving frame 1.1 s after the press", w.anchorLate(1_100_000_000, 0, VoiceoverStallWatch.UNSET), true)
+    same(s, "deadline: a first frame at 0.95 s is not late at 2.0 s", w.anchorLate(2_000_000_000, 0, 950_000_000), false)
+    same(s, "deadline: frames stopped before settling, 2.3 s", w.anchorLate(2_300_000_000, 0, 950_000_000), true)
+    // (2) Two ticks in a row. Frame k (timeline 2000 ms + k frames) is due on screen at
+    // k * 33.3 ms + [phaseMs]; ticks every 83 ms. [shownAt] gives when frame k reaches the main
+    // thread's view of the picture (null: dropped), [last] the last frame released.
+    fun watchRun(phaseMs: Double, last: Int, ticks: Int, shownAt: (Int) -> Double?, single: Boolean = false): Int? {
+      val watch = VoiceoverStallWatch(30.0)
+      for (t in 1..ticks) {
+        val nowMs = t * 83.0
+        val newest = (0..last).lastOrNull { k -> shownAt(k)?.let { it <= nowMs } == true } ?: continue
+        val picture = VoiceoverTiming.pictureMs(2_000_000L + newest * 33_333L, (shownAt(newest)!! * 1e6).roundToLong(), (nowMs * 1e6).roundToLong(), 33.3)
+        val elapsed = nowMs - phaseMs
+        if (if (single) VoiceoverTiming.drifted(picture, 2000.0, elapsed, 30.0) else watch.tick(picture, 2000.0, elapsed)) return t
+      }
+      return null
+    }
+    val phase = -10.0
+    fun due(k: Int) = k * 33.333 + phase
+    same(s, "watch: a picture on time never stalls", watchRun(phase, 200, 60, { due(it) }), null)
+    // Frames 16 and 17 dropped: the picture holds 100 ms, 67 ms behind just before frame 18; the
+    // tick at 581 ms sees 57 ms. One tick alone would cancel; two in a row don't.
+    val dropped: (Int) -> Double? = { k -> if (k in 16..17) null else due(k) }
+    check(watchRun(phase, 200, 60, dropped, single = true) != null, s, "watch: two dropped frames drift on one tick") { "never" }
+    same(s, "watch: two dropped frames at 30 fps don't stall", watchRun(phase, 200, 60, dropped), null)
+    // A UI-thread hitch: frames 15-18 reach main 90 ms late, so one tick judges a stale frame.
+    val hitch: (Int) -> Double? = { k -> if (k in 15..18) due(k) + 90 else due(k) }
+    check(watchRun(phase, 200, 60, hitch, single = true) != null, s, "watch: a 90 ms hitch drifts on one tick") { "never" }
+    same(s, "watch: one tick judging stale frames (a 90 ms hitch) doesn't stall", watchRun(phase, 200, 60, hitch), null)
+    // A real stall: no frame after 1.0 s.
+    val at = watchRun(phase, 30, 60, { due(it) })
+    check(at != null && at * 83 in 1083..1300, s, "watch: a picture stopped at 1.0 s stalls on the second drifted tick") { "tick $at" }
+    val release = VoiceoverStallWatch(30.0)
+    check(!release.atRelease(2000.0, 2000.0, 100.0), s, "release: one drifted look (no drifted tick before) doesn't stall")
+    release.tick(2000.0, 2000.0, 100.0)
+    check(release.atRelease(2000.0, 2000.0, 180.0), s, "release: drifted on the last tick and now stalls")
+    // The picture from the newest released frame (shown at 1 s, timeline 2000 ms, 30 fps).
+    same(s, "a frame on screen moves on at the clock's rate", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_020_000_000, 33.3), 2020.0)
+    same(s, "a frame not shown yet gives the time before it", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 960_000_000, 33.3), 1960.0)
+    same(s, "past its successor's time the picture holds", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_500_000_000, 33.3), 2033.3)
+    // Pixel 6a, a 20 s take: frame-based anchors moved 71.6 → 87.8 ms (one vsync) and the
+    // player's position ran 37–47 ms behind them; the picture model sees only the vsync.
+    check(!VoiceoverTiming.drifted(VoiceoverTiming.pictureMs(500_000, 87_800_000 + 500_000_000, 600_000_000, 33.3), 0.0, (600_000_000 - 71_600_000) / 1e6, 30.0),
+      s, "a frame one vsync late (16 ms) is tolerated")
+    check(VoiceoverTiming.drifted(VoiceoverTiming.pictureMs(500_000, 571_600_000, 700_000_000, 33.3), 0.0, (700_000_000 - 71_600_000) / 1e6, 30.0),
+      s, "a picture held 95 ms (no new frame) interrupts")
+    // While playing and at release: max(50 ms, 1.5 frames).
     check(!VoiceoverTiming.drifted(2950.0, 2000.0, 1000.0, 30.0), s, "a 50 ms drift at 30 fps is tolerated")
     check(VoiceoverTiming.drifted(2949.0, 2000.0, 1000.0, 30.0), s, "a 51 ms drift at 30 fps interrupts")
     check(!VoiceoverTiming.drifted(3060.0, 2000.0, 1000.0, 24.0), s, "1.5 frames (62.5 ms) at 24 fps is tolerated")
@@ -516,6 +684,7 @@ object VoiceoverRecordingMain {
         input(rate)
       }
       clocks()
+      pixelReplay()
       timing()
       wav(directory)
       ownership(directory)
