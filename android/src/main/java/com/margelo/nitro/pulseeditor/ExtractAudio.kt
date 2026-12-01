@@ -12,6 +12,7 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
+import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.ArrayDeque
@@ -79,7 +80,8 @@ object ExtractAudio {
 
   fun read(context: Context, uri: String, sampleRate: Int): Pcm {
     require(sampleRate in 8000..192_000) { "Sample rate $sampleRate is out of range." }
-    val extractor = MediaExtractorCompat(context)
+    // Media3's extractors plus CAF (narration takes from iOS).
+    val extractor = PulseExtractorsFactory.extractor(context)
     try {
       extractor.setDataSource(mediaUri(uri), 0)
       val track = (0 until extractor.trackCount).firstOrNull {

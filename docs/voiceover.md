@@ -1,4 +1,4 @@
-# Voiceover prototype (iOS)
+# Voiceover (recording, preview and export on iOS and Android)
 
 `PulsePreview` records draft-level narration while playing its existing timeline. The host
 owns the saved media and take list; recording never edits, splits or reorders video clips.
@@ -43,8 +43,57 @@ Preview and export take the same `MergeOptions.voiceover` entries
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
 clip boundaries and overlap. The native mix accepts rates from 1 through 1.25, defaulting to 1.
 It plays the trimmed source interval at the requested rate with spectral pitch preservation.
-The host calculates the rate and persists the fit choice. Android capture rejects as unsupported; Android preview/export
-reject active narration rather than silently dropping it.
+The host calculates the rate and persists the fit choice.
+
+### Android preview and export
+
+Android plays and exports the same `MergeOptions.voiceover` entries, so a draft made on an
+iPhone previews and exports with its narration:
+
+- **Reading takes.** iOS takes are linear PCM CAF files (48 kHz mono Float32). A small Media3
+  extractor (`media/CafExtractor.kt`) reads them as 16-bit PCM for the preview's
+  CompositionPlayer, Transformer (merge), the probe and `extractAudio`. Compressed CAF is refused.
+- **Placement.** `voiceover/NarrationLanes.kt` applies the iOS rules: the same validation, a take
+  at or after the picture's end skipped, each take clamped to the picture's end in source time
+  and to its file's length. It then packs takes that don't overlap into lanes. Each lane is an
+  audio-only sequence of gaps and takes as long as the picture, and overlapping takes go to
+  separate lanes and mix.
+- **Preview.** Each take is clipped to its window and retimed at its rate with pitch kept.
+  `voiceoverMuted` adds no lanes; `sourceMuted` drops the clips' sound and keeps the lanes.
+- **Export.** A take is read from its file's start and cut exactly by `TrimAudioProcessor`, as a
+  clip's sound is. Both the join and the encode work, and either way one AAC track carries the
+  mix.
+
+### Android recording
+
+Android records through the same four methods and returns the same `VoiceoverTake`. The steps
+above apply, with these differences:
+
+- **Microphone.** `prepareVoiceover()` asks for `RECORD_AUDIO` (the host app declares it), then
+  opens one `AudioRecord` (MIC, 48 kHz mono 16-bit) read in 5 ms chunks on an urgent-audio thread,
+  and holds transient exclusive audio focus. Each chunk's capture time comes from
+  `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)`, the clock of `System.nanoTime` and Media3's
+  frame release times. Takes are WAV files (`cacheDir/pulse-editor/voiceover-<uuid>.wav`).
+- **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and the
+  anchor is the first moving frame's release time (`VideoFrameMetadataListener`) plus
+  `DISPLAY_LATENCY_NS` (release to screen) in `voiceover/VoiceoverRecorder.kt`. The microphone's
+  reads since the press are kept until the anchor is known. `DISPLAY_LATENCY_NS` is one 60 Hz
+  refresh until the loopback lip-sync test measures it.
+- **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
+  (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
+  microphone with a status error, as an AVAudioSession interruption or route change does on iOS.
+  A Bluetooth headset microphone isn't used.
+
+`voiceover/core` (the capture window, sample selection, input clock, take timing, WAV writer and
+file ownership) is plain Kotlin and runs on a JVM with the vectors of
+`tests/voiceover-samples.swift` and `tests/voiceover-file-ownership.swift`.
+
+`NarrationLanes`, the CAF header parser and `voiceover/core` are checked on a JVM, no device:
+
+```sh
+gradle --offline -q -p android/jvm-tests run
+gradle --stop
+```
 
 ## Timing evidence
 

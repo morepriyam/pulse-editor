@@ -28,12 +28,17 @@ import androidx.media3.transformer.CompositionPlayer
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.uimanager.ThemedReactContext
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import com.margelo.nitro.pulseeditor.merge.Merge
 import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
+import com.margelo.nitro.pulseeditor.voiceover.VoiceoverHost
+import com.margelo.nitro.pulseeditor.voiceover.VoiceoverRecorder
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import com.margelo.nitro.pulseeditor.voiceover.NarrationStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,7 +80,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private var player: CompositionPlayer? = null
-  private val probes = HashMap<String, ProbeResult>()
+  /** Probed clips and narration takes, by URI (narration takes are probed in parallel on the IO pool). */
+  private val probes = java.util.concurrent.ConcurrentHashMap<String, ProbeResult>()
   private var build: Job? = null
   private var changed = false
   private var durationMs = 0.0
@@ -151,6 +157,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private val listener = object : Player.Listener {
     override fun onIsPlayingChanged(isPlaying: Boolean) {
       val p = player ?: return
+      voiceover.onPlayingChanged(isPlaying)
       onTime(shownTimeMs(p), isPlaying)
       main.removeCallbacks(ticker)
       if (isPlaying) main.postDelayed(ticker, TICK_MS)
@@ -170,6 +177,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     main.post {
       inFlight.addLast(presentationTimeUs to releaseTimeNs)
       while (inFlight.size > 16) inFlight.removeFirst()
+      voiceover.onFrame(presentationTimeUs, releaseTimeNs)
     }
   }
 
@@ -217,18 +225,21 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   /** Probe new clips (once each), build the composition and swap it in at the current position. */
   private fun rebuild() {
+    voiceover.onRebuild()
     val list = clips.map { if (options.sourceMuted == true) it.copy(muted = true) else it }
     val size = renderSize()
     build?.cancel()
     build = scope.launch {
       try {
-        if (options.voiceoverMuted != true && !options.voiceover.isNullOrEmpty()) {
-          throw IllegalStateException("Voiceover playback is currently supported on iOS only.")
-        }
         val media = withContext(Dispatchers.IO) {
-          list.map { clip -> probes.getOrPut(clip.uri) { Probe.read(context, clip.uri) } }.also(::logDecoders)
+          list.map { clip -> probe(clip.uri) }.also(::logDecoders)
         }
-        val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps)
+        // Narration lanes, as merge mixes them (none when muted); each take file probed once.
+        val pictureUs = list.zip(media).sumOf { (c, m) -> (com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m) * 1000).roundToLong() }
+        val narration = Merge.narration(context, options, pictureUs) { probe(it) }
+        val fileDurationsUs = narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
+          .associateWith { uri -> ((probes[uri]?.durationMs ?: -1.0) * 1000).roundToLong() }.filterValues { it > 0 }
+        val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
           val length = com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m)
@@ -278,6 +289,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     }
   }
 
+  /** A clip or narration take, probed once. */
+  private suspend fun probe(uri: String): ProbeResult = probes[uri] ?: Probe.read(context, uri).also { probes[uri] = it }
+
   /**
    * Bench: the decoder ExoPlayer's default selector puts first for each clip codec, once per
    * rebuild. CompositionPlayer exposes no AnalyticsListener, so this is the first candidate its
@@ -312,6 +326,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   private fun ensurePlayer(): CompositionPlayer = player ?: CompositionPlayer.Builder(context.applicationContext)
     .setLooper(Looper.getMainLooper())
+    // Media3's extractors plus CAF (narration takes from iOS).
+    .setMediaSourceFactory(PulseExtractorsFactory.mediaSourceFactory(context.applicationContext))
     // Local files: start after 100 ms of media instead of the default second.
     .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(500, 3_000, 100, 200).build())
     .build()
@@ -496,27 +512,63 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     main.post { if (!scrubbing) player?.play() }
   }
 
-  override fun prepareVoiceover(): Promise<Unit> = Promise<Unit>().also {
-    it.reject(UnsupportedOperationException("Voiceover recording is currently available on iOS."))
+  // Voiceover recording: voiceover/VoiceoverRecorder.kt holds the take. The preview forwards these
+  // four methods and its events (frames released, playing changes, pause, seek, drag, rebuild, drop).
+  private val voiceoverHost = object : VoiceoverHost {
+    override val player: Player? get() = this@HybridPulsePreview.player
+    override val durationMs: Double get() = this@HybridPulsePreview.durationMs
+    override val fps: Double get() = options.fps
+    override fun settled(): Boolean {
+      val state = player?.playbackState
+      return ready && build?.isActive != true && !changed && seekTargetUs == C.TIME_UNSET && !awaitingSwap &&
+        !scrubbing && !dragging && (state == Player.STATE_READY || state == Player.STATE_ENDED)
+    }
+    override fun time(timeMs: Double, playing: Boolean) = onTime(timeMs, playing)
+    override fun status(error: String?) = onStatus(PreviewStatus(durationMs, clipStartsMs(), ready, error))
+  }
+  private val voiceover = VoiceoverRecorder(context, main, voiceoverHost) { Merge.outputFile(context, "voiceover", "wav") }
+
+  override fun prepareVoiceover(): Promise<Unit> {
+    val promise = Promise<Unit>()
+    main.post { voiceover.prepare { error -> if (error == null) promise.resolve(Unit) else promise.reject(error) } }
+    return promise
   }
 
-  override fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double> = Promise<Double>().also {
-    it.reject(UnsupportedOperationException("Voiceover recording is currently available on iOS."))
+  override fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double> {
+    val promise = Promise<Double>()
+    main.post { voiceover.start(allowEndOverrun == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
+    return promise
   }
 
-  override fun stopVoiceover(): Promise<VoiceoverTake> = Promise<VoiceoverTake>().also {
-    it.reject(UnsupportedOperationException("Voiceover recording is currently available on iOS."))
+  override fun stopVoiceover(): Promise<VoiceoverTake> {
+    val promise = Promise<VoiceoverTake>()
+    main.post {
+      voiceover.stop { result ->
+        result.fold({ taken ->
+          val t = taken.take
+          promise.resolve(VoiceoverTake(taken.uri, t.startMs, t.endMs, t.durationMs, t.sourceStartMs, t.pressToPlaybackMs,
+            t.pressToCaptureMs, t.stopAlignmentMs, t.audioVideoOffsetMs))
+        }, { promise.reject(it) })
+      }
+    }
+    return promise
   }
 
-  override fun cancelVoiceover() {}
+  override fun cancelVoiceover() {
+    main.post { voiceover.cancel() }
+  }
 
   override fun pause() {
-    main.post { player?.pause() }
+    main.post {
+      voiceover.onPause()
+      player?.pause()
+    }
   }
 
   override fun seek(timeMs: Double): Promise<Double> {
     val promise = Promise<Double>()
     main.post {
+      voiceover.onPlayheadMoved()
       val p = player
       if (p == null) {
         promise.resolve(0.0)
@@ -543,6 +595,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun setScrubbing(scrubbing: Boolean) {
     main.post {
+      if (scrubbing) voiceover.onPlayheadMoved()
       val p = player
       if (scrubbing == this.scrubbing || p == null || slots.isEmpty()) {
         this.scrubbing = scrubbing && p != null && slots.isNotEmpty()
@@ -726,6 +779,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun onDropView() {
     main.post {
+      voiceover.onDrop()
       main.removeCallbacks(ticker)
       main.removeCallbacks(seekTimeout)
       scope.cancel()
