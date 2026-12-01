@@ -55,7 +55,10 @@ object VoiceoverTiming {
    * uses this tolerance too.
    */
   fun drifted(pictureMs: Double, startMs: Double, elapsedMs: Double, fps: Double): Boolean =
-    abs(pictureMs - (startMs + elapsedMs)) > max(50.0, 1500 / max(1.0, fps))
+    abs(pictureMs - (startMs + elapsedMs)) > driftToleranceMs(fps)
+
+  /** max(50 ms, 1.5 frames). */
+  fun driftToleranceMs(fps: Double): Double = max(50.0, 1500 / max(1.0, fps))
 
   /**
    * The picture's timeline time (ms) at [nowNs], from the newest frame released to the screen:
@@ -82,9 +85,13 @@ object VoiceoverTiming {
    * so the first frame alone can misplace the take by a frame.
    */
   fun settledAnchorNs(estimates: List<Pair<Long, Long>>, firstShownNs: Long, settleNs: Long): Long {
-    val settled = estimates.filter { it.first - firstShownNs >= settleNs / 2 }.ifEmpty { estimates }
+    val settled = settleWindow(estimates, firstShownNs, settleNs)
     return settled.map { it.second }.sorted()[settled.size / 2]
   }
+
+  /** The estimates [settledAnchorNs] takes its median of. */
+  fun settleWindow(estimates: List<Pair<Long, Long>>, firstShownNs: Long, settleNs: Long): List<Pair<Long, Long>> =
+    estimates.filter { it.first - firstShownNs >= settleNs / 2 }.ifEmpty { estimates }
 
   /**
    * The monotonic time (ns) at which the picture showed timeline time [startMs]: the frame at

@@ -21,6 +21,7 @@ import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverFileOwnership
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInput
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverInputClock
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverSamples
+import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverStallWatch
 import com.margelo.nitro.pulseeditor.voiceover.core.VoiceoverTiming
 import com.margelo.nitro.pulseeditor.voiceover.core.WavWriter
 import java.io.File
@@ -361,6 +362,12 @@ object VoiceoverRecordingMain {
         check(spiky.largestStepMs <= 0.201, s, "$name: steps of at most 0.2 ms") { "${spiky.largestStepMs} ms" }
         check(spiky.worstMs <= 0.6, s, "$name: every read within 0.6 ms of its true time") { "${spiky.worstMs} ms" }
       }
+      // Below the 2 ms line test, a short gap is followed (the reads move back to the line over
+      // ~0.5 s); from about 3 ms on, five points in a row are off and the take fails.
+      val small = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 2.5)
+      check(small.result?.isSuccess == true, s, "$r Hz, a 2.5 ms gap is absorbed (the documented limit)") { "${small.result?.exceptionOrNull()}" }
+      val three = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 3.5)
+      same(s, "$r Hz, a 3.5 ms gap fails the take (code 5)", (three.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
       val lostRead = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 20.0, lateEvery = 97, lateMs = 4.0)
       same(s, "$r Hz, a lost 20 ms read among late points fails the take (code 5)", (lostRead.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
     }
@@ -524,6 +531,57 @@ object VoiceoverRecordingMain {
     val held = estimates(138.3, 71.6, 10, 87.8, 31)
     same(s, "a frame held a refresh as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(held, held[0].first, 1_000_000_000), 87_800_000L)
     same(s, "a take released within half a second: the median of its frames", VoiceoverTiming.settledAnchorNs(skipped.take(5), skipped[0].first, 1_000_000_000), 129_300_000L)
+    // A shift while settling: an estimate 60 ms off in the second half cancels; the device
+    // patterns (a frame skipped or held in the first half, 12 ms spread later) don't.
+    val w = VoiceoverStallWatch(30.0)
+    check(!w.shiftedWhileSettling(skipped, skipped[0].first, 95_900_000L), s, "settle: a frame skipped as playback starts is no shift")
+    val spread = estimates(163.0, 88.0, 20, 100.0, 31)
+    check(!w.shiftedWhileSettling(spread, spread[0].first, VoiceoverTiming.settledAnchorNs(spread, spread[0].first, 1_000_000_000)), s, "settle: 12 ms of refresh spread is no shift")
+    val shifted = estimates(163.0, 95.9, 25, 155.9, 31)
+    check(w.shiftedWhileSettling(shifted, shifted[0].first, VoiceoverTiming.settledAnchorNs(shifted, shifted[0].first, 1_000_000_000)), s, "settle: the picture 60 ms later in the second half cancels")
+    // (1) A fit take started in the final beat: the picture ends 0.3 s after its first moving frame.
+    same(s, "settle: not due 0.3 s into the picture", w.settleDue(1_300_000_000, 1_000_000_000, ended = false), false)
+    same(s, "settle: due when the picture ended first (fit take in the final beat)", w.settleDue(1_300_000_000, 1_000_000_000, ended = true), true)
+    same(s, "settle: due after a second of picture", w.settleDue(2_000_000_000, 1_000_000_000, ended = false), true)
+    same(s, "settle: never before a moving frame", w.settleDue(2_000_000_000, VoiceoverStallWatch.UNSET, ended = true), false)
+    // (5) Deadlines before the anchor: no moving frame a second after the press; frames that
+    // stop, 1.25 s after the first. A first frame 0.95 s after the press isn't raced at 2 s.
+    same(s, "deadline: no moving frame 1.1 s after the press", w.anchorLate(1_100_000_000, 0, VoiceoverStallWatch.UNSET), true)
+    same(s, "deadline: a first frame at 0.95 s is not late at 2.0 s", w.anchorLate(2_000_000_000, 0, 950_000_000), false)
+    same(s, "deadline: frames stopped before settling, 2.3 s", w.anchorLate(2_300_000_000, 0, 950_000_000), true)
+    // (2) Two ticks in a row. Frame k (timeline 2000 ms + k frames) is due on screen at
+    // k * 33.3 ms + [phaseMs]; ticks every 83 ms. [shownAt] gives when frame k reaches the main
+    // thread's view of the picture (null: dropped), [last] the last frame released.
+    fun watchRun(phaseMs: Double, last: Int, ticks: Int, shownAt: (Int) -> Double?, single: Boolean = false): Int? {
+      val watch = VoiceoverStallWatch(30.0)
+      for (t in 1..ticks) {
+        val nowMs = t * 83.0
+        val newest = (0..last).lastOrNull { k -> shownAt(k)?.let { it <= nowMs } == true } ?: continue
+        val picture = VoiceoverTiming.pictureMs(2_000_000L + newest * 33_333L, (shownAt(newest)!! * 1e6).roundToLong(), (nowMs * 1e6).roundToLong(), 33.3)
+        val elapsed = nowMs - phaseMs
+        if (if (single) VoiceoverTiming.drifted(picture, 2000.0, elapsed, 30.0) else watch.tick(picture, 2000.0, elapsed)) return t
+      }
+      return null
+    }
+    val phase = -10.0
+    fun due(k: Int) = k * 33.333 + phase
+    same(s, "watch: a picture on time never stalls", watchRun(phase, 200, 60, { due(it) }), null)
+    // Frames 16 and 17 dropped: the picture holds 100 ms, 67 ms behind just before frame 18; the
+    // tick at 581 ms sees 57 ms. One tick alone would cancel; two in a row don't.
+    val dropped: (Int) -> Double? = { k -> if (k in 16..17) null else due(k) }
+    check(watchRun(phase, 200, 60, dropped, single = true) != null, s, "watch: two dropped frames drift on one tick") { "never" }
+    same(s, "watch: two dropped frames at 30 fps don't stall", watchRun(phase, 200, 60, dropped), null)
+    // A UI-thread hitch: frames 15-18 reach main 90 ms late, so one tick judges a stale frame.
+    val hitch: (Int) -> Double? = { k -> if (k in 15..18) due(k) + 90 else due(k) }
+    check(watchRun(phase, 200, 60, hitch, single = true) != null, s, "watch: a 90 ms hitch drifts on one tick") { "never" }
+    same(s, "watch: one tick judging stale frames (a 90 ms hitch) doesn't stall", watchRun(phase, 200, 60, hitch), null)
+    // A real stall: no frame after 1.0 s.
+    val at = watchRun(phase, 30, 60, { due(it) })
+    check(at != null && at * 83 in 1083..1300, s, "watch: a picture stopped at 1.0 s stalls on the second drifted tick") { "tick $at" }
+    val release = VoiceoverStallWatch(30.0)
+    check(!release.atRelease(2000.0, 2000.0, 100.0), s, "release: one drifted look (no drifted tick before) doesn't stall")
+    release.tick(2000.0, 2000.0, 100.0)
+    check(release.atRelease(2000.0, 2000.0, 180.0), s, "release: drifted on the last tick and now stalls")
     // The picture from the newest released frame (shown at 1 s, timeline 2000 ms, 30 fps).
     same(s, "a frame on screen moves on at the clock's rate", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_020_000_000, 33.3), 2020.0)
     same(s, "a frame not shown yet gives the time before it", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 960_000_000, 33.3), 1960.0)

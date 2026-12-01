@@ -78,7 +78,9 @@ above apply, with these differences:
   within 0.5 ms of the sample line, with single points up to 4 ms late. `VoiceoverInputClock`
   moves its line toward each new point by a sixteenth of its error, at most 0.2 ms, so reads stay
   continuous inside the 1 ms check above. Five points in a row more than 2 ms off on the same
-  side (input the app never read) move the line at once, which fails the take.
+  side (input the app never read) move the line at once, which fails the take. So on Android a
+  gap in the input fails a take from about 3 ms; a shorter one is absorbed, and the following
+  audio moves back to the line over about half a second.
 - **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and each
   moving frame's release time (`VideoFrameMetadataListener`) plus `DISPLAY_LATENCY_NS` (release
   to screen) estimates the anchor in `voiceover/VoiceoverRecorder.kt`. As playback starts, Media3
@@ -90,10 +92,16 @@ above apply, with these differences:
 - **Stall check.** The picture is the newest released frame's time, moving on from when it's
   shown until its successor is due, not `Player.currentPosition`: CompositionPlayer reports the
   furthest of its sequence players (the narration lanes' among them), which runs tens of
-  milliseconds from the picture as playback starts. The check starts once the anchor settles
-  (before that, only a picture that doesn't move within a second, or stops before settling,
-  cancels the take). Frames are held to display refreshes, so the release is checked with the
-  playing tolerance (50 ms or 1.5 frames) rather than iOS's one frame.
+  milliseconds from the picture as playback starts. Before the anchor settles, a picture that
+  doesn't move within a second of the press, or stops 1.25 s after its first frame, cancels the
+  take, and so does an estimate more than the tolerance from the settled anchor. A take whose
+  picture ends sooner (a fit take started in the final beat) settles on the frames shown. After
+  that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
+  row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two
+  dropped frames can put one tick 50–70 ms off. The release is checked the same way (drifted
+  now and on the last tick) rather than against iOS's one frame. A frame is expected to stay up
+  100 ms at most: a clip slowed to 0.25× holds each frame 133 ms, which uses 33 ms of the
+  tolerance and can be cancelled as stalled (Pulse's speed menu stops at 0.5×).
 - **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
   (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
   microphone with a status error, as an AVAudioSession interruption or route change does on iOS.
