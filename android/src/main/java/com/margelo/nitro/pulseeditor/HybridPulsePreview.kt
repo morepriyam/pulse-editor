@@ -32,6 +32,7 @@ import com.margelo.nitro.pulseeditor.media.PulseExtractorsFactory
 import com.margelo.nitro.pulseeditor.merge.Merge
 import com.margelo.nitro.pulseeditor.preview.DragLayer
 import com.margelo.nitro.pulseeditor.preview.PreviewComposition
+import com.margelo.nitro.pulseeditor.preview.PreviewFrames
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverHost
 import com.margelo.nitro.pulseeditor.voiceover.VoiceoverRecorder
 import kotlin.math.abs
@@ -438,16 +439,8 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
    */
   private fun frameStartMs(timeMs: Double): Double {
     val slot = slots.lastOrNull { it.startMs <= timeMs + 0.001 } ?: return timeMs
-    // Sped up past the canvas rate, the clip plays on the canvas's frame grid (merge keeps a
-    // frame per canvas frame), counted from the clip's start.
-    if (spedPastCanvas(slot)) {
-      val outputMs = 1000 / options.fps.coerceAtLeast(1.0)
-      return slot.startMs + kotlin.math.floor((timeMs - slot.startMs) / outputMs + 1e-6) * outputMs
-    }
-    val sourceMs = slot.trimStartMs + (timeMs - slot.startMs) * slot.speed
-    val first = kotlin.math.ceil(slot.trimStartMs * slot.fps / 1000 - 1e-6)
-    val frame = maxOf(first, kotlin.math.floor(sourceMs * slot.fps / 1000 + 1e-6))
-    return slot.startMs + (frame * 1000 / slot.fps - slot.trimStartMs) / slot.speed
+    // Sped past the canvas rate: on the canvas's grid, at most the clip's last frame start (PreviewFrames).
+    return PreviewFrames.frameStartMs(timeMs, slot.startMs, slot.durationMs, slot.trimStartMs, slot.speed, slot.fps, options.fps)
   }
 
   private fun finishSeeks(timeMs: Double) {
@@ -652,7 +645,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private fun slotIndexAt(timeMs: Double): Int = slots.indexOfLast { it.startMs <= timeMs + 0.001 }.coerceAtLeast(0)
 
   /** The clip's frames come faster than the canvas's (sped up, or a higher frame rate): it plays on the canvas's grid. */
-  private fun spedPastCanvas(s: Slot) = 1000 / s.fps / s.speed < 1000 / options.fps.coerceAtLeast(1.0) - 0.01
+  private fun spedPastCanvas(s: Slot) = PreviewFrames.spedPastCanvas(s.fps, s.speed, options.fps)
 
   /** The drag layer can draw the clip under `timeMs` as the composition does. */
   private fun layerCan(timeMs: Double): Boolean = drag.usable && slots.getOrNull(slotIndexAt(timeMs))?.layerOk == true
