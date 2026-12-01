@@ -459,12 +459,15 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   /**
    * The composition shows the frame a seek to `target` ms lands on (the first frame starting at or
    * after it, matched as onShown matches a seek's frame), released after it was last sent anywhere,
-   * and no seek is on its way: a seek there would draw nothing new.
+   * and no seek is on its way: a seek there would draw nothing new. In a clip sped past the canvas
+   * rate, within one of its source frames: two can start inside one canvas frame, and the later one
+   * (the clip's last frame, drawn by a rebuild at the end) isn't the one the seek lands on (#32).
    */
   private fun compositionShows(target: Long): Boolean {
     val shown = lastFrameUs
+    val window = slotAt(target.toDouble())?.takeIf { spedPastCanvas(it) }?.let { (1_000_000 / it.fps / it.speed).toLong() } ?: frameUs()
     return seekTargetUs == C.TIME_UNSET && shown != C.TIME_UNSET && lastFrameReleaseNs != C.TIME_UNSET &&
-      lastFrameReleaseNs > compositionMovedNs && shown >= target * 1000 - 1_000 && shown < target * 1000 + frameUs()
+      lastFrameReleaseNs > compositionMovedNs && shown >= target * 1000 - 1_000 && shown < target * 1000 + window
   }
 
   private fun startSeek(p: CompositionPlayer, target: Long) {
