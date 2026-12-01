@@ -1,19 +1,24 @@
-// Compiles the plain-Kotlin voiceover code with the checks in src/main/kotlin and runs them:
+// Compiles pulse-editor's plain-Kotlin voiceover code (no android.* imports) with the runners in
+// src/main/kotlin and runs every runner:
 //
 //   gradle --offline -q -p android/jvm-tests run
+//   gradle --stop
 //
-// Prints one line per check (`ok` or `FAIL ...`) and the count, and exits 1 when any check
-// fails. Output stays in this folder's build/ (git-ignored).
+// Each runner prints one line per check (`ok` or `FAIL ...`) and its count, and exits 1 when any
+// check fails. A new runner is one more line in `runners`. Output stays in this folder's build/
+// (git-ignored).
 
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
   kotlin("jvm") version "2.1.20"
-  application
 }
 
 kotlin {
+  // NarrationLanes, CafHeader and the recording core (voiceover/core). VoiceoverCapture and
+  // VoiceoverRecorder use AudioRecord and Media3, so they only build in the Android module.
   sourceSets["main"].kotlin.srcDir("../src/main/java/com/margelo/nitro/pulseeditor/voiceover")
+  sourceSets["main"].kotlin.exclude("VoiceoverCapture.kt", "VoiceoverRecorder.kt")
   compilerOptions {
     jvmTarget.set(JvmTarget.JVM_17)
     allWarningsAsErrors.set(true)
@@ -25,6 +30,14 @@ java {
   targetCompatibility = JavaVersion.VERSION_17
 }
 
-application {
-  mainClass.set("com.margelo.nitro.pulseeditor.checks.VoiceoverChecksKt")
+val runners = mapOf(
+  "narrationChecks" to "com.margelo.nitro.pulseeditor.checks.VoiceoverChecksKt",
+  "recordingChecks" to "com.margelo.nitro.pulseeditor.voiceover.recording.VoiceoverRecordingMain",
+).map { (name, main) ->
+  tasks.register<JavaExec>(name) {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set(main)
+  }
 }
+
+tasks.register("run") { dependsOn(runners) }
