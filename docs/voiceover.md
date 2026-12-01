@@ -74,11 +74,22 @@ above apply, with these differences:
   and holds transient exclusive audio focus. Each chunk's capture time comes from
   `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)`, the clock of `System.nanoTime` and Media3's
   frame release times. Takes are WAV files (`cacheDir/pulse-editor/voiceover-<uuid>.wav`).
+- **Input clock.** `getTimestamp` points jitter: on a Pixel 6a a point arrives every 20 ms, mostly
+  within 0.5 ms of the sample line, with single points up to 4 ms late. `VoiceoverInputClock`
+  moves its line toward each new point by a sixteenth of its error, at most 0.2 ms, so reads stay
+  continuous inside the 1 ms check above. Five points in a row more than 2 ms off on the same
+  side (input the app never read) move the line at once, which fails the take.
 - **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and the
   anchor is the first moving frame's release time (`VideoFrameMetadataListener`) plus
   `DISPLAY_LATENCY_NS` (release to screen) in `voiceover/VoiceoverRecorder.kt`. The microphone's
   reads since the press are kept until the anchor is known. `DISPLAY_LATENCY_NS` is one 60 Hz
   refresh until the loopback lip-sync test measures it.
+- **Stall check.** The picture is the newest released frame's time, moving on from when it's
+  shown until its successor is due, not `Player.currentPosition`: CompositionPlayer reports the
+  furthest of its sequence players (the narration lanes' among them), which runs tens of
+  milliseconds from the picture as playback starts. Frames are held to display refreshes, and the
+  first half second can run a refresh or two slow, so the release is checked with the playing
+  tolerance (50 ms or 1.5 frames) rather than iOS's one frame.
 - **Interruptions.** Losing audio focus (a call, an alarm), the system silencing the input
   (API 29+), an audio device arriving or leaving, and backgrounding release the take and the
   microphone with a status error, as an AVAudioSession interruption or route change does on iOS.
@@ -86,7 +97,9 @@ above apply, with these differences:
 
 `voiceover/core` (the capture window, sample selection, input clock, take timing, WAV writer and
 file ownership) is plain Kotlin and runs on a JVM with the vectors of
-`tests/voiceover-samples.swift` and `tests/voiceover-file-ownership.swift`.
+`tests/voiceover-samples.swift` and `tests/voiceover-file-ownership.swift`, plus 66 s of a
+Pixel 6a's own `getTimestamp` points (`android/jvm-tests/src/main/resources`) replayed under ten
+60 s takes.
 
 `NarrationLanes`, the CAF header parser and `voiceover/core` are checked on a JVM, no device:
 

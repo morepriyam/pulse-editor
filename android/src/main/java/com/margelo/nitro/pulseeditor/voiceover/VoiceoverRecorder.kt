@@ -63,6 +63,10 @@ internal class VoiceoverRecorder(
   private var pressNs = 0L
   private var anchorNs = UNSET
   private var firstFrameNs = UNSET
+  /** The newest frame released while recording: its time, when it's on screen, and the gap to it. */
+  private var framePtsUs = 0L
+  private var frameShownNs = UNSET
+  private var frameGapMs = 0.0
   private var startMs = 0.0
   /** The player's volume before a take muted it (monitoring is off while recording). */
   private var heldVolume: Float? = null
@@ -99,7 +103,7 @@ internal class VoiceoverRecorder(
           return
         }
       } else if (p.isPlaying &&
-        VoiceoverTiming.drifted(pictureMs(p), startMs, (now - anchorNs) / 1e6, host.fps)) {
+        VoiceoverTiming.drifted(pictureMs(p, now), startMs, (now - anchorNs) / 1e6, host.fps)) {
         interrupt(STALLED)
         return
       }
@@ -162,6 +166,7 @@ internal class VoiceoverRecorder(
     startMs = start
     anchorNs = UNSET
     firstFrameNs = UNSET
+    frameShownNs = UNSET
     heldVolume = heldVolume ?: p.volume
     p.volume = 0f
     recording = true
@@ -190,8 +195,17 @@ internal class VoiceoverRecorder(
 
   /** A frame released on its way to the screen (VideoFrameMetadataListener), on main. */
   fun onFrame(presentationTimeUs: Long, releaseTimeNs: Long) {
-    if (!recording || anchorNs != UNSET) return
+    if (!recording) return
+    if (anchorNs != UNSET) {
+      if (presentationTimeUs > framePtsUs) frameGapMs = min(MAX_FRAME_GAP_MS, (presentationTimeUs - framePtsUs) / 1000.0)
+      framePtsUs = presentationTimeUs
+      frameShownNs = releaseTimeNs + DISPLAY_LATENCY_NS
+      return
+    }
     if (!VoiceoverTiming.isMovingFrame(presentationTimeUs, releaseTimeNs, startMs, pressNs)) return
+    framePtsUs = presentationTimeUs
+    frameShownNs = releaseTimeNs + DISPLAY_LATENCY_NS
+    frameGapMs = 0.0
     anchorNs = VoiceoverTiming.anchorNs(releaseTimeNs, presentationTimeUs, startMs, DISPLAY_LATENCY_NS)
     firstFrameNs = releaseTimeNs + DISPLAY_LATENCY_NS
     capture.begin(anchorNs / 1e9)
@@ -231,10 +245,10 @@ internal class VoiceoverRecorder(
 
   // MARK: Takes
 
-  /** The picture on screen: the player's position less the time a released frame takes to show. */
-  private fun pictureMs(p: Player): Double =
+  /** The picture on screen at [nowNs], from the frames released since the anchor. */
+  private fun pictureMs(p: Player, nowNs: Long): Double =
     if (p.playbackState == Player.STATE_ENDED) host.durationMs
-    else min(host.durationMs, p.currentPosition - DISPLAY_LATENCY_NS / 1e6)
+    else min(host.durationMs, VoiceoverTiming.pictureMs(framePtsUs, frameShownNs, nowNs, maxOf(1000 / maxOf(1.0, host.fps), frameGapMs)))
 
   private fun finish() {
     if (!recording) return
@@ -253,8 +267,9 @@ internal class VoiceoverRecorder(
     }
     val duration = host.durationMs
     val elapsedMs = (now - anchor) / 1e6
-    val end = VoiceoverCaptureWindow.endMs(pictureMs(p), duration, startMs, elapsedMs, allowsOverrun)
-    if (VoiceoverTiming.stalledAtStop(end, duration, startMs, elapsedMs, host.fps)) {
+    val picture = pictureMs(p, now)
+    val end = VoiceoverCaptureWindow.endMs(picture, duration, startMs, elapsedMs, allowsOverrun)
+    if (end < duration - 1 && VoiceoverTiming.drifted(picture, startMs, elapsedMs, host.fps)) {
       stopping = true
       interrupt(STALLED)
       return
@@ -368,6 +383,8 @@ internal class VoiceoverRecorder(
     const val WATCH_MS = 83L
     /** No moving frame this long after the press: playback stalled. */
     const val ANCHOR_TIMEOUT_NS = 1_000_000_000L
+    /** The longest a frame is expected to stay up (a 10 fps clip) before the picture counts as held. */
+    const val MAX_FRAME_GAP_MS = 100.0
     /**
      * From a frame's release time to it being on screen: the effects pipeline, the TextureView's
      * draw and composition. TODO-measure (M5 loopback lip-sync test, issue #26 risk 1): one 60 Hz
