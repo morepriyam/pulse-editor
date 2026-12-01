@@ -656,7 +656,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     val first = kotlin.math.ceil(s.trimStartMs / frameMs - 1e-6)
     val frame = if (spedPastCanvas(s)) {
       // On the canvas's grid: after a seek to a canvas frame the composition shows the first
-      // source frame at or after it (its frame dropper starts over there), not the one before.
+      // source frame at or after it (the frame merge keeps there), not the one before.
       val sourceMs = s.trimStartMs + (frameStartMs(timeMs) - s.startMs) * s.speed
       maxOf(first, kotlin.math.ceil(sourceMs / frameMs - 1e-6))
     } else {

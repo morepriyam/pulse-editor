@@ -39,7 +39,7 @@ internal object PreviewComposition {
     val options = MergeOptions(width.toDouble(), height.toDouble(), fps, 5_000_000.0, MergeAudio(48_000.0, 2.0), null, null, null)
     val pairs = clips.zip(media)
     val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-      .addItems(pairs.map { (clip, m) -> MergeExport.videoItem(clip, m, options).withSourceDuration(m) })
+      .addItems(pairs.map { (clip, m) -> MergeExport.videoItem(clip, m, options, capFrameRate = false).withSourceDuration(m) })
       .build()
     val sequences = mutableListOf(video)
     if (pairs.any { (clip, m) -> !clip.muted && m.audio != null }) {
