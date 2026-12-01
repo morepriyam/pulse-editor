@@ -1,4 +1,4 @@
-// Compiles pulse-editor's plain-Kotlin voiceover code (no android.* imports) with the runners in
+// Compiles pulse-editor's plain-Kotlin voiceover and preview-seek code (no android.* imports) with the runners in
 // src/main/kotlin and runs every runner:
 //
 //   gradle --offline -q -p android/jvm-tests run
@@ -19,6 +19,9 @@ kotlin {
   // VoiceoverRecorder use AudioRecord and Media3, so they only build in the Android module.
   sourceSets["main"].kotlin.srcDir("../src/main/java/com/margelo/nitro/pulseeditor/voiceover")
   sourceSets["main"].kotlin.exclude("VoiceoverCapture.kt", "VoiceoverRecorder.kt")
+  // The preview's seek frame math (PreviewFrames); the rest of preview/ uses Media3.
+  sourceSets["main"].kotlin.srcDir("../src/main/java/com/margelo/nitro/pulseeditor/preview")
+  sourceSets["main"].kotlin.exclude("DragLayer.kt", "PreviewComposition.kt")
   compilerOptions {
     jvmTarget.set(JvmTarget.JVM_17)
     allWarningsAsErrors.set(true)
@@ -32,6 +35,7 @@ java {
 
 val runners = mapOf(
   "narrationChecks" to "com.margelo.nitro.pulseeditor.checks.VoiceoverChecksKt",
+  "previewFrameChecks" to "com.margelo.nitro.pulseeditor.checks.PreviewFramesChecksKt",
   "recordingChecks" to "com.margelo.nitro.pulseeditor.voiceover.recording.VoiceoverRecordingMain",
 ).map { (name, main) ->
   tasks.register<JavaExec>(name) {

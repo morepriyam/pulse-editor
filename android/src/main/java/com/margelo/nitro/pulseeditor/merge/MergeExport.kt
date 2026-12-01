@@ -162,11 +162,16 @@ internal object MergeExport {
   }
 
   /** A clip's picture: trimmed, retimed, with its geometry, capped at the frame rate. Shared
-   * with the preview, which draws the same picture (at a smaller size). */
-  internal fun videoItem(clip: MergeClip, media: ProbeResult, options: MergeOptions): EditedMediaItem {
+   * with the preview, which draws the same picture (at a smaller size) without the cap: there,
+   * Media3's frame dropper starts its grid over at the keyframe a seek decodes from, so it can drop
+   * the frame a paused seek asks for (the clip's last frame after an end trim showed nothing, #32).
+   * Uncapped, a seek to a canvas frame shows the first source frame at or after it, which is the
+   * frame the capped export keeps there. */
+  internal fun videoItem(clip: MergeClip, media: ProbeResult, options: MergeOptions, capFrameRate: Boolean = true): EditedMediaItem {
     val item = EditedMediaItem.Builder(clippedItem(clip, media)).setRemoveAudio(true)
     speed(clip)?.let { item.setSpeed(it) }
-    return item.setFrameRate(options.fps.roundToInt()).setEffects(Effects(emptyList(), videoEffects(clip, options))).build()
+    if (capFrameRate) item.setFrameRate(options.fps.roundToInt())
+    return item.setEffects(Effects(emptyList(), videoEffects(clip, options))).build()
   }
 
   /** The clip's file clipped to its window (MergePlan.windowUs). The join needs it too: an untrimmed
