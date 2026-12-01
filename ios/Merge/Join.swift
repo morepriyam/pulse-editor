@@ -112,6 +112,14 @@ enum Join {
       }
       start = at(startMs)
       end = CMTimeMinimum(at(endMs), track.end)
+      // A start in the video's last half frame (a split a few ms before a clip's end, as 2.8 and
+      // 2.9 save) rounds onto the end itself. Play it as the last frame, as a too-short trim is
+      // padded to a frame below, instead of failing the whole timeline (#365). A start at or past
+      // the end still throws.
+      if start >= track.end, startMs < Probe.ms(track.duration) {
+        start = CMTimeMaximum(track.start, track.end - (frame ?? CMTime(value: 1, timescale: 1000)))
+        end = track.end
+      }
       guard start < track.end else {
         throw MergeError.invalid("The trim starts at \(Int(startMs)) ms, past the end of the video (\(Probe.ms(track.duration)) ms).")
       }
