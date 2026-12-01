@@ -274,7 +274,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
           p.prepare()
         } else {
           awaitingSwap = true
-          val position = min(p.currentPosition, durationMs.toLong())
+          // At or past the new end (an end trim, an edit with the playhead at the end): on the last
+          // frame's start. Set at the end itself, Media3 can draw a frame from past the clip's end
+          // (read ahead for decoding) and keep it through the seek that follows (#32).
+          val lastFrameMs = kotlin.math.floor(frameStartMs(maxOf(0.0, durationMs - 0.001))).toLong()
+          val position = min(p.currentPosition, lastFrameMs)
           p.setComposition(composition, position)
           lastSentMs = position
           if (p.playbackState == Player.STATE_IDLE) p.prepare()
