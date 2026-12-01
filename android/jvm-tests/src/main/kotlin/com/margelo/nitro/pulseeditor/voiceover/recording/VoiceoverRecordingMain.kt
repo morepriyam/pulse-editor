@@ -514,6 +514,16 @@ object VoiceoverRecordingMain {
     same(s, "stopHost: the release", VoiceoverTiming.stopHost(10.5, 10.0, 0.0, 600.0), 10.5)
     same(s, "stopHost: the picture's end of the take", VoiceoverTiming.stopHost(10.7, 10.0, 0.0, 600.0), 10.6)
     // Stall at release: max(20 ms, a frame).
+    // The settled anchor, from two Pixel 6a takes' frame estimates (ms after the press, a frame
+    // every 33.3 ms): 129.3 for the first nine frames, then a skipped frame and 95.9; 71.6 for ten
+    // frames, then a frame held a refresh and 87.8.
+    fun estimates(firstShownMs: Double, early: Double, earlyFrames: Int, late: Double, frames: Int) =
+      (0 until frames).map { i -> ((firstShownMs + i * 33.333) * 1e6).roundToLong() to ((if (i < earlyFrames) early else late) * 1e6).roundToLong() }
+    val skipped = estimates(163.0, 129.3, 9, 95.9, 31)
+    same(s, "a frame skipped as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(skipped, skipped[0].first, 1_000_000_000), 95_900_000L)
+    val held = estimates(138.3, 71.6, 10, 87.8, 31)
+    same(s, "a frame held a refresh as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(held, held[0].first, 1_000_000_000), 87_800_000L)
+    same(s, "a take released within half a second: the median of its frames", VoiceoverTiming.settledAnchorNs(skipped.take(5), skipped[0].first, 1_000_000_000), 129_300_000L)
     // The picture from the newest released frame (shown at 1 s, timeline 2000 ms, 30 fps).
     same(s, "a frame on screen moves on at the clock's rate", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 1_020_000_000, 33.3), 2020.0)
     same(s, "a frame not shown yet gives the time before it", VoiceoverTiming.pictureMs(2_000_000, 1_000_000_000, 960_000_000, 33.3), 1960.0)

@@ -74,6 +74,19 @@ object VoiceoverTiming {
     releaseTimeNs > pressNs && presentationTimeUs > startMs * 1000 + 1000
 
   /**
+   * The take's anchor from the moving frames' own estimates ([anchorNs]), each paired with when
+   * its frame is shown: the median of those shown in the second half of [settleNs] after the
+   * first ([firstShownNs]), or of all of them for a take released sooner. As playback starts,
+   * Media3 can release the first frames a refresh or a frame late and then skip one to catch up
+   * (Pixel 6a: estimates 129 ms after the press for 0.2 s, then 96 ms for the rest of the take),
+   * so the first frame alone can misplace the take by a frame.
+   */
+  fun settledAnchorNs(estimates: List<Pair<Long, Long>>, firstShownNs: Long, settleNs: Long): Long {
+    val settled = estimates.filter { it.first - firstShownNs >= settleNs / 2 }.ifEmpty { estimates }
+    return settled.map { it.second }.sorted()[settled.size / 2]
+  }
+
+  /**
    * The monotonic time (ns) at which the picture showed timeline time [startMs]: the frame at
    * [presentationTimeUs] is on screen [displayLatencyNs] after its release time, and the picture
    * moves at the capture clock's rate.
