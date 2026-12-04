@@ -77,6 +77,15 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
   private var videoSurface: Surface? = null
   /** The surface the player draws into (CompositionPlayer only clears the one it was given). */
   private var attachedSurface: Surface? = null
+  /**
+   * The view's SurfaceTexture while the view is off the window (a full-screen screen over the
+   * editor: react-native-screens detaches the covered screen's views). Kept, with the player still
+   * on its Surface, and given back to the view as it reattaches, so the frame it holds shows at
+   * once: a new SurfaceTexture stays blank (the theme background) until the paused player draws
+   * again (#374). Released in onDropView.
+   */
+  private var keptTexture: SurfaceTexture? = null
+  private var dropped = false
 
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -194,6 +203,11 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       }
 
       override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        // Off the window, not dropped: keep it (false = this class releases it, onDropView).
+        if (!dropped) {
+          keptTexture = st
+          return false
+        }
         attachedSurface?.let { player?.clearVideoSurface(it) }
         attachedSurface = null
         videoSurface?.release()
@@ -208,6 +222,17 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         main.post { onShown(st.timestamp) }
       }
     }
+    // Before the reattached view draws (and makes a new SurfaceTexture), give it the kept one.
+    // onSurfaceTextureAvailable isn't called for it: the player is still on its Surface.
+    texture.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) {
+        val kept = keptTexture ?: return
+        keptTexture = null
+        texture.setSurfaceTexture(kept)
+      }
+
+      override fun onViewDetachedFromWindow(v: View) {}
+    })
   }
 
   private fun attachSurface() {
@@ -779,6 +804,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun onDropView() {
     main.post {
+      dropped = true
       voiceover.onDrop()
       main.removeCallbacks(ticker)
       main.removeCallbacks(seekTimeout)
@@ -792,6 +818,14 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
       player?.release()
       player = null
       texture.playing = false
+      // Dropped while off the window: the view won't destroy the texture it no longer has.
+      keptTexture?.let {
+        keptTexture = null
+        videoSurface?.release()
+        videoSurface = null
+        attachedSurface = null
+        it.release()
+      }
     }
   }
 
