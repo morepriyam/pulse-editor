@@ -289,13 +289,14 @@ object VoiceoverRecordingMain {
    * AudioRecord.getTimestamp through VoiceoverInputClock into one long take. The true capture time
    * of read frame n is T0 + n / (rate · (1 + ppm)), plus [lostMs] from frame [lostAt] on (frames
    * the app never read). Each 5 ms read polls a timestamp for a frame ~10 ms back, off by up to
-   * [jitterMs]; every [lateEvery]th one is [lateMs] late instead (the Pixel 6a's single late points).
+   * [jitterMs]; every [lateEvery]th one is [lateMs] late instead (the Pixel 6a's single late points),
+   * and from frame [burstAt] for [burstMs] of reads every point is [burstLateMs] late.
    */
   private class ClockRun(val result: Result<VoiceoverSamples.Finished>?, val worstMs: Double, val steps: Int, val largestStepMs: Double)
 
   private fun clock(
     rate: Double, ppm: Double, jitterMs: Double, seconds: Double, lostAt: Long = -1, lostMs: Double = 0.0,
-    lateEvery: Int = 0, lateMs: Double = 0.0,
+    lateEvery: Int = 0, lateMs: Double = 0.0, burstAt: Long = -1, burstMs: Double = 0.0, burstLateMs: Double = 0.0,
   ): ClockRun {
     val t0Ns = 12_345_000_000_000L
     fun trueNs(n: Long): Double = t0Ns + n * 1e9 / (rate * (1 + ppm * 1e-6)) + (if (lostAt in 0..n) lostMs * 1e6 else 0.0)
@@ -316,7 +317,9 @@ object VoiceoverRecordingMain {
     while (n < end + chunkFrames * 4) {
       val f = max(0L, n + chunkFrames - (rate * 0.01).toLong())
       val late = lateEvery > 0 && ++reads % lateEvery == 0
-      clock.update(f, (trueNs(f) + (if (late) lateMs else random.nextDouble(-jitterMs, jitterMs)) * 1e6).roundToLong())
+      val burst = burstAt >= 0 && n >= burstAt && n < burstAt + (burstMs / 1000 * rate).toLong()
+      val offMs = if (burst) burstLateMs else if (late) lateMs else random.nextDouble(-jitterMs, jitterMs)
+      clock.update(f, (trueNs(f) + offMs * 1e6).roundToLong())
       val hostNs = clock.nsAt(n)
       val host = hostNs / 1e9
       worstMs = max(worstMs, abs(hostNs - trueNs(n)) / 1e6)
@@ -353,8 +356,16 @@ object VoiceoverRecordingMain {
           check(drift.largestStepMs <= jitter, s, "$name: the line moves in steps under the jitter (${drift.steps} steps)") { "${drift.largestStepMs} ms" }
         }
       }
-      val lost = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 5.0)
-      same(s, "$r Hz, a lost 5 ms read at 30 s fails the take (code 5)", (lost.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      val lost = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 10.0)
+      same(s, "$r Hz, a lost 10 ms read at 30 s fails the take (code 5)", (lost.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      // A run of late points shorter than the clock's confirmation (playback starting, a clip
+      // changing) only slews the line: the take passes and its reads stay continuous.
+      for ((burstMs, burstLateMs) in listOf(100.0 to 10.0, 100.0 to -10.0, 50.0 to 40.0)) {
+        val burst = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, burstAt = (rate * 30).toLong(), burstMs = burstMs, burstLateMs = burstLateMs)
+        val name = "$r Hz, points $burstLateMs ms off for $burstMs ms at 30 s"
+        check(burst.result?.isSuccess == true, s, "$name: the take passes") { "${burst.result?.exceptionOrNull()}" }
+        check(burst.largestStepMs <= 0.201, s, "$name: steps of at most 0.2 ms") { "${burst.largestStepMs} ms" }
+      }
       for (lateMs in listOf(1.5, 4.0, -3.0)) {
         val spiky = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lateEvery = 97, lateMs = lateMs)
         val name = "$r Hz, a single point $lateMs ms off every 97 reads, 60 s"
@@ -362,12 +373,14 @@ object VoiceoverRecordingMain {
         check(spiky.largestStepMs <= 0.201, s, "$name: steps of at most 0.2 ms") { "${spiky.largestStepMs} ms" }
         check(spiky.worstMs <= 0.6, s, "$name: every read within 0.6 ms of its true time") { "${spiky.worstMs} ms" }
       }
-      // Below the 2 ms line test, a short gap is followed (the reads move back to the line over
-      // ~0.5 s); from about 3 ms on, five points in a row are off and the take fails.
-      val small = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 2.5)
-      check(small.result?.isSuccess == true, s, "$r Hz, a 2.5 ms gap is absorbed (the documented limit)") { "${small.result?.exceptionOrNull()}" }
-      val three = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 3.5)
-      same(s, "$r Hz, a 3.5 ms gap fails the take (code 5)", (three.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
+      // A gap the line slews under 2 ms before 25 points in a row agree is followed (the reads move
+      // back to the line); from about 7 ms on, the 25 points are off and the take fails.
+      for (gapMs in listOf(2.5, 5.0)) {
+        val small = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = gapMs)
+        check(small.result?.isSuccess == true, s, "$r Hz, a $gapMs ms gap is absorbed (the documented limit)") { "${small.result?.exceptionOrNull()}" }
+      }
+      val eight = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 8.0)
+      same(s, "$r Hz, an 8 ms gap fails the take (code 5)", (eight.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
       val lostRead = clock(rate, ppm = 0.0, jitterMs = 0.3, seconds = 60.0, lostAt = (rate * 30).toLong(), lostMs = 20.0, lateEvery = 97, lateMs = 4.0)
       same(s, "$r Hz, a lost 20 ms read among late points fails the take (code 5)", (lostRead.result?.exceptionOrNull() as? VoiceoverError)?.code, 5)
     }
@@ -380,6 +393,11 @@ object VoiceoverRecordingMain {
     repeat(3) { c.update(1440, 1_024_000_000) }
     same(s, "the same point polled again leaves the line where it was", c.nsAt(0), once)
     check(once - 990_000_000L in 1..200_000, s, "one point 4 ms late moves the line by at most 0.2 ms") { "${(once - 990_000_000L) / 1e6} ms" }
+    // update() reports a step (VoiceoverCapture logs it) and nothing for a slew.
+    val d = VoiceoverInputClock(48_000.0)
+    d.update(0, 1_000_000_000)
+    val steps = (1..25).map { d.update(it * 960L, 1_000_000_000L + it * 20_000_000L + 10_000_000L) }
+    check(steps.dropLast(1).all { it == 0L } && steps.last() > 2_000_000L, s, "25 points 10 ms off step the line once and report it") { "$steps" }
   }
 
   /**

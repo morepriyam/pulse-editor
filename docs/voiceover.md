@@ -77,10 +77,12 @@ above apply, with these differences:
 - **Input clock.** `getTimestamp` points jitter: on a Pixel 6a a point arrives every 20 ms, mostly
   within 0.5 ms of the sample line, with single points up to 4 ms late. `VoiceoverInputClock`
   moves its line toward each new point by a sixteenth of its error, at most 0.2 ms, so reads stay
-  continuous inside the 1 ms check above. Five points in a row more than 2 ms off on the same
-  side (input the app never read) move the line at once, which fails the take. So on Android a
-  gap in the input fails a take from about 3 ms; a shorter one is absorbed, and the following
-  audio moves back to the line over about half a second.
+  continuous inside the 1 ms check above. A shorter run of points off the line only slews it.
+  Twenty-five points in a row
+  (half a second on the Pixel 6a) more than 2 ms off on the same side (input the app never read)
+  move the line at once, which fails the take. So on Android a gap in the input fails a take from
+  about 7 ms; a shorter one is absorbed, and the following audio moves back to the line over
+  about a second. The preview logs each step (`Voiceover input clock stepped … ms`).
 - **Anchor.** Media3 can't start playback at a host time, so the press calls `play()` and each
   moving frame's release time (`VideoFrameMetadataListener`) plus `DISPLAY_LATENCY_NS` (release
   to screen) estimates the anchor in `voiceover/VoiceoverRecorder.kt`. As playback starts, Media3

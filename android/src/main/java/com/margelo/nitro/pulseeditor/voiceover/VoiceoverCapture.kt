@@ -169,7 +169,9 @@ internal class VoiceoverCapture(
         // Some inputs report a zero or stale time while starting: only a recent one is a point on the line.
         if (r.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS &&
           stamp.nanoTime > 0 && abs(stamp.nanoTime - System.nanoTime()) < STAMP_MAX_AGE_NS) {
-          clock.update(stamp.framePosition, stamp.nanoTime)
+          val step = clock.update(stamp.framePosition, stamp.nanoTime)
+          // A step inside a take fails it: say how far the input's times moved, and where.
+          if (step != 0L) Log.i("PulseEditor", "Voiceover input clock stepped ${"%.2f".format(step / 1e6)} ms at frame ${stamp.framePosition}")
         }
         // Before the input's first timestamp a read has no capture time: it can't be placed.
         if (!clock.valid) continue
