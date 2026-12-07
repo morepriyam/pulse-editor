@@ -29,16 +29,20 @@ class VoiceoverStallWatch(private val fps: Double) {
     firstShownNs != UNSET && (ended || latestShownNs - firstShownNs >= SETTLE_NS)
 
   /**
-   * A decoder transition can release one frame late and then catch up. A shift persists on
-   * successive frames, even when the median still fits the rest of the settling window.
+   * At a decoder transition a few late frames can arrive together before the output catches
+   * up. Judge a shift by how long it lasts on screen, on the same time scale as the watchdog.
    */
   fun shiftedWhileSettling(estimates: List<Pair<Long, Long>>, firstShownNs: Long, anchorNs: Long): Boolean {
     val tolerance = VoiceoverTiming.driftToleranceMs(fps)
-    var previousDrifted = false
-    for ((_, estimate) in VoiceoverTiming.settleWindow(estimates, firstShownNs, SETTLE_NS)) {
-      val drifted = kotlin.math.abs(estimate - anchorNs) / 1e6 > tolerance
-      if (drifted && previousDrifted) return true
-      previousDrifted = drifted
+    var firstDriftNs = UNSET
+    for ((shownNs, estimate) in VoiceoverTiming.settleWindow(estimates, firstShownNs, SETTLE_NS)) {
+      if (kotlin.math.abs(estimate - anchorNs) / 1e6 <= tolerance) {
+        firstDriftNs = UNSET
+      } else if (firstDriftNs == UNSET) {
+        firstDriftNs = shownNs
+      } else if (shownNs - firstDriftNs >= 2 * WATCH_MS * 1_000_000) {
+        return true
+      }
     }
     return false
   }

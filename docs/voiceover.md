@@ -106,9 +106,9 @@ above apply, with these differences:
   furthest of its sequence players (the narration lanes' among them), which runs tens of
   milliseconds from the picture as playback starts. Before the anchor settles, a picture that
   doesn't move within a second of the press, or stops 1.25 s after its first frame, cancels the
-  take. Two successive frame estimates outside the settled anchor's tolerance also cancel it.
-  Media3 can briefly buffer and release a single frame late when switching from a frozen image
-  to a video. The stall check continues during buffering. A take whose
+  take. Frame estimates that stay outside the settled anchor's tolerance for two watchdog
+  intervals (166 ms) also cancel it. Media3 can briefly buffer and release late frames when
+  switching from a frozen image to a video. The stall check continues during buffering. A take whose
   picture ends sooner (a fit take started in the final beat) settles on the frames shown. After
   that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
   row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two
