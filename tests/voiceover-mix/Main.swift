@@ -79,5 +79,29 @@ import AVFoundation
     try FileManager.default.moveItem(at: fileURL(result.uri), to: output)
     precondition(abs(result.durationMs - 50_000) < 50)
     print("retimed: \(result.durationMs) ms, narration spans sped-up clip boundaries")
+
+    // Extend a trimmed video before a different shot. Exercise the preview composition
+    // and the actual exporter; verify.py inspects the decoded picture and sound.
+    var held = MergeClip(uri: root.appendingPathComponent("moving.mp4").path, startMs: 500,
+      endMs: 2000, speed: 1, muted: false, rotation: 0, flipped: false, crop: nil)
+    held.holdEndMs = 1500
+    let next = clips[0]
+    let heldClips = [held, next]
+    let composed = try await Timeline.compose([(held, try await Probe.load(fileURL(held.uri))), (next, media)], target: target)
+    precondition(abs(Probe.ms(composed.starts[1]) - 3000) < 1)
+    var heldMix = options
+    heldMix.voiceover = [VoiceoverAudio(uri: narration, timelineStartMs: 500, sourceStartMs: 0, sourceEndMs: 2500)]
+    let heldExport = try await Merge.run(heldClips, heldMix, progress: MergeProgress { _ in })
+    let heldOutput = root.appendingPathComponent("held-export.mp4")
+    try? FileManager.default.removeItem(at: heldOutput)
+    try FileManager.default.moveItem(at: fileURL(heldExport.uri), to: heldOutput)
+
+    // At 2× the final canvas frame can be earlier than the source frame just before the trim.
+    let spedClip = MergeClip(uri: held.uri, startMs: 500, endMs: 2500, speed: 2, muted: false,
+      rotation: 0, flipped: false, crop: nil, holdEndMs: 1500)
+    let sped = try await Merge.run([spedClip], options, progress: MergeProgress { _ in })
+    let spedOutput = root.appendingPathComponent("held-sped-export.mp4")
+    try? FileManager.default.removeItem(at: spedOutput)
+    try FileManager.default.moveItem(at: fileURL(sped.uri), to: spedOutput)
   }
 }

@@ -1,5 +1,6 @@
 package com.margelo.nitro.pulseeditor.preview
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -32,21 +33,23 @@ import kotlin.math.roundToLong
  */
 @OptIn(UnstableApi::class)
 internal object PreviewComposition {
-  fun build(
-    clips: List<MergeClip>, media: List<ProbeResult>, width: Int, height: Int, fps: Double,
+  suspend fun build(
+    context: Context, clips: List<MergeClip>, media: List<ProbeResult>, width: Int, height: Int, fps: Double,
     narration: List<List<NarrationStep>> = emptyList(), fileDurationsUs: Map<String, Long> = emptyMap(),
   ): Composition {
     val options = MergeOptions(width.toDouble(), height.toDouble(), fps, 5_000_000.0, MergeAudio(48_000.0, 2.0), null, null, null)
     val pairs = clips.zip(media)
-    val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-      .addItems(pairs.map { (clip, m) -> MergeExport.videoItem(clip, m, options, capFrameRate = false).withSourceDuration(m) })
-      .build()
+    val video = MergeExport.videoSequence(context, pairs, options, preview = true)
     val sequences = mutableListOf(video)
     if (pairs.any { (clip, m) -> !clip.muted && m.audio != null }) {
       val audio = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
       for ((clip, m) in pairs) {
         if (clip.muted || m.audio == null) audio.addGap((MergePlan.timelineMs(clip, m) * 1000).roundToLong())
-        else audio.addItem(audioItem(clip, m, options))
+        else {
+          audio.addItem(audioItem(clip, m, options))
+          val hold = MergePlan.holdMs(clip)
+          if (hold > 0) audio.addGap(hold * 1000)
+        }
       }
       sequences += audio.build()
     }
@@ -86,6 +89,4 @@ internal object PreviewComposition {
     return item.setEffects(Effects(processors, emptyList())).setDurationUs(fileUs ?: part.sourceEndUs).build()
   }
 
-  private fun EditedMediaItem.withSourceDuration(media: ProbeResult): EditedMediaItem =
-    buildUpon().setDurationUs((media.durationMs * 1000).roundToLong()).build()
 }

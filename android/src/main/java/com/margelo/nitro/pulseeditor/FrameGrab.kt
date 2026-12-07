@@ -17,6 +17,9 @@ import androidx.media3.inspector.frame.FrameExtractor
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.pulseeditor.merge.Merge
 import com.margelo.nitro.pulseeditor.merge.MergeException
+import com.margelo.nitro.pulseeditor.merge.MergeExport
+import com.margelo.nitro.pulseeditor.merge.MergePlan
+import com.margelo.nitro.pulseeditor.preview.PreviewFrames
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -87,6 +90,50 @@ internal object FrameGrab {
       timeMs = presentationMs,
     )
   }
+
+  /** Cache the last displayed frame for Media3's image item. All saved timing stays in
+   * the clip, so a cleared cache can always be regenerated from the source window. */
+  suspend fun heldFrame(context: Context, clip: MergeClip, media: ProbeResult, output: MergeOptions): Uri =
+    oneAtATime.withLock {
+      val fps = media.video?.fps?.takeIf { it > 0 } ?: output.fps
+      val motion = MergePlan.motionMs(clip, media)
+      val trim = (MergePlan.windowUs(clip, media)?.first ?: 0L) / 1000.0
+      val last = PreviewFrames.frameStartMs(max(0.0, motion - 0.001), 0.0, motion, trim, clip.speed, fps, output.fps)
+      val at = trim + last * clip.speed
+      val sourceFrame = kotlin.math.ceil(at * fps / 1000 - 1e-6)
+      val time = sourceFrame * 1000 / fps
+      val name = java.util.UUID.nameUUIDFromBytes(
+        "${clip.uri}|${fileStamp(clip.uri)}|$time|${clip.rotation}|${clip.flipped}|${clip.crop}|${output.width}x${output.height}".toByteArray())
+      val file = java.io.File(context.cacheDir, "pulse-editor/frame-hold-$name.png")
+      if (!file.isFile) {
+        // Apply the moving picture's geometry before reducing it to the canvas resolution.
+        // A thumbnail's size cap before cropping would soften a tightly cropped 4K frame.
+        val picture = withContext(Dispatchers.Main) {
+          closeWarm()
+          val item = MediaItem.Builder().setUri(mediaUri(clip.uri)).setMediaId(name.toString()).build()
+          val extractor = FrameExtractor.Builder(context, item).setEffects(MergeExport.videoEffects(clip, output))
+            .setSeekParameters(SeekParameters.EXACT).build()
+          try {
+            extractor.getFrame(time.roundToLong()).await().bitmap
+          } finally {
+            extractor.close()
+          }
+        }
+        withContext(Dispatchers.IO) {
+          file.parentFile?.mkdirs()
+          val staging = Merge.outputFile(context, "frame", "png")
+          try {
+            staging.outputStream().use {
+              if (!picture.compress(Bitmap.CompressFormat.PNG, 100, it)) throw MergeException("Could not save the held frame.")
+            }
+            if (!staging.renameTo(file)) throw MergeException("Could not finish the held frame.")
+          } finally {
+            staging.delete()
+          }
+        }
+      } else file.setLastModified(System.currentTimeMillis())
+      Uri.fromFile(file)
+    }
 
   /**
    * Several frames as JPEG bytes, in the order asked: the file's own pictures, upright and

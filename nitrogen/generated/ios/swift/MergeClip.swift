@@ -18,10 +18,16 @@ public extension MergeClip {
   /**
    * Create a new instance of `MergeClip`.
    */
-  init(uri: String, startMs: Double, endMs: Double, speed: Double, muted: Bool, rotation: Double, flipped: Bool, crop: MergeCrop?) {
+  init(uri: String, startMs: Double, endMs: Double, speed: Double, muted: Bool, rotation: Double, flipped: Bool, crop: MergeCrop?, holdEndMs: Double?) {
     self.init(std.string(uri), startMs, endMs, speed, muted, rotation, flipped, { () -> bridge.std__optional_MergeCrop_ in
       if let __unwrappedValue = crop {
         return bridge.create_std__optional_MergeCrop_(__unwrappedValue)
+      } else {
+        return .init()
+      }
+    }(), { () -> bridge.std__optional_double_ in
+      if let __unwrappedValue = holdEndMs {
+        return bridge.create_std__optional_double_(__unwrappedValue)
       } else {
         return .init()
       }
@@ -66,5 +72,17 @@ public extension MergeClip {
   @inline(__always)
   var crop: MergeCrop? {
     return self.__crop.value
+  }
+
+  @inline(__always)
+  var holdEndMs: Double? {
+    return { () -> Double? in
+      if bridge.has_value_std__optional_double_(self.__holdEndMs) {
+        let __unwrapped = bridge.get_std__optional_double_(self.__holdEndMs)
+        return __unwrapped
+      } else {
+        return nil
+      }
+    }()
   }
 }

@@ -50,10 +50,11 @@ namespace margelo::nitro::pulseeditor {
     double rotation     SWIFT_PRIVATE;
     bool flipped     SWIFT_PRIVATE;
     std::optional<MergeCrop> crop     SWIFT_PRIVATE;
+    std::optional<double> holdEndMs     SWIFT_PRIVATE;
 
   public:
     MergeClip() = default;
-    explicit MergeClip(std::string uri, double startMs, double endMs, double speed, bool muted, double rotation, bool flipped, std::optional<MergeCrop> crop): uri(uri), startMs(startMs), endMs(endMs), speed(speed), muted(muted), rotation(rotation), flipped(flipped), crop(crop) {}
+    explicit MergeClip(std::string uri, double startMs, double endMs, double speed, bool muted, double rotation, bool flipped, std::optional<MergeCrop> crop, std::optional<double> holdEndMs): uri(uri), startMs(startMs), endMs(endMs), speed(speed), muted(muted), rotation(rotation), flipped(flipped), crop(crop), holdEndMs(holdEndMs) {}
 
   public:
     friend bool operator==(const MergeClip& lhs, const MergeClip& rhs) = default;
@@ -76,7 +77,8 @@ namespace margelo::nitro {
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "muted"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rotation"))),
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "flipped"))),
-        JSIConverter<std::optional<margelo::nitro::pulseeditor::MergeCrop>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "crop")))
+        JSIConverter<std::optional<margelo::nitro::pulseeditor::MergeCrop>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "crop"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "holdEndMs")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::pulseeditor::MergeClip& arg) {
@@ -89,6 +91,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "rotation"), JSIConverter<double>::toJSI(runtime, arg.rotation));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "flipped"), JSIConverter<bool>::toJSI(runtime, arg.flipped));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "crop"), JSIConverter<std::optional<margelo::nitro::pulseeditor::MergeCrop>>::toJSI(runtime, arg.crop));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "holdEndMs"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.holdEndMs));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -107,6 +110,7 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rotation")))) return false;
       if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "flipped")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::pulseeditor::MergeCrop>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "crop")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "holdEndMs")))) return false;
       return true;
     }
   };

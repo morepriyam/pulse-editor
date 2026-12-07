@@ -36,6 +36,12 @@ fun main() {
   check(MergePlan.windowUs(clip(11_980.0, 12_000.0), media)!!.first == lastFrameUs) { "inside" }
   check(MergePlan.windowUs(clip(11_000.0, 12_000.0), media)!!.first == 11_000_000L) { "earlier" }
 
+  val held = clip(1000.0, 3000.0, 2.0).copy(holdEndMs = 1500.0)
+  check(MergePlan.motionMs(held, media) == 1000.0)
+  check(MergePlan.timelineMs(held, media) == 2500.0)
+  check(MergePlan.windowUs(held, media) == MergePlan.windowUs(held.copy(holdEndMs = null), media))
+  check(MergePlan.needsRender(clip(0.0, 12_000.0).copy(holdEndMs = 100.0)))
+
   // A start at or past the end still throws.
   for (startMs in listOf(12_000.0, 12_010.0, 15_000.0)) {
     val threw = try { MergePlan.windowUs(clip(startMs, startMs + 500), media); false } catch (e: MergeException) { true }

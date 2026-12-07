@@ -56,6 +56,23 @@ enum Timeline {
         slot = scaled
       }
 
+      if let ms = clip.holdEndMs, ms.isFinite, ms > 0 {
+        // Stretch the final displayed frame in the existing track. Starting a new source
+        // segment here can select a neighboring picture when the decoder reorders B-frames.
+        let tick = 1 / target.fps
+        let lastTick = max(0, ceil(slot.seconds / tick - 1e-7) - 1)
+        let lastFrame = CMTime(seconds: lastTick * tick, preferredTimescale: 600_000)
+        let remaining = slot - lastFrame
+        let sample = CMTimeMinimum(remaining, CMTime(value: 1, timescale: 60_000))
+        let at = cursor + lastFrame
+        if remaining > sample {
+          video.removeTimeRange(CMTimeRange(start: at + sample, duration: remaining - sample))
+        }
+        let hold = CMTime(seconds: ms / 1000, preferredTimescale: 600_000)
+        video.scaleTimeRange(CMTimeRange(start: at, duration: sample), toDuration: remaining + hold)
+        slot = slot + hold
+      }
+
       // The clip's picture: its own geometry for its slot.
       let geometry = MergeGeometry(
         clip: clip, sourceSize: sourceSize, sourceTransform: sourceTransform,

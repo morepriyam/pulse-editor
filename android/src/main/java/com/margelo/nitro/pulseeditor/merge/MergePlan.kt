@@ -32,7 +32,7 @@ object MergePlan {
 
   /** Edits that change pixels or timing, so the clip can't be copied. */
   fun needsRender(clip: MergeClip): Boolean =
-    (clip.rotation.roundToInt() % 360) != 0 || clip.flipped || clip.crop != null || abs(clip.speed - 1) > 0.0001
+    (clip.rotation.roundToInt() % 360) != 0 || clip.flipped || clip.crop != null || abs(clip.speed - 1) > 0.0001 || holdMs(clip) > 0
 
   /**
    * A clip's window in its source, µs (null when that's the whole file). Both trim ends go to the
@@ -46,7 +46,12 @@ object MergePlan {
     window(clip, media).takeIf { it.clipped }?.let { it.startUs to it.endUs }
 
   /** What a clip contributes to the timeline, ms (whole): its window at its speed. */
-  fun timelineMs(clip: MergeClip, media: ProbeResult): Double = window(clip, media).lengthUs / 1000.0
+  fun motionMs(clip: MergeClip, media: ProbeResult): Double = window(clip, media).lengthUs / 1000.0
+
+  fun holdMs(clip: MergeClip): Long =
+    clip.holdEndMs?.takeIf { it.isFinite() && it > 0 }?.roundToLong() ?: 0
+
+  fun timelineMs(clip: MergeClip, media: ProbeResult): Double = motionMs(clip, media) + holdMs(clip)
 
   private class Window(val startUs: Long, val endUs: Long, val lengthUs: Long, val clipped: Boolean)
 

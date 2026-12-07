@@ -43,6 +43,11 @@ picture end when final-beat overrun is enabled. `durationMs` is source length
 and `sourceStartMs` its source trim. The input sample grid can move an edge by less than one
 sample. Repeated stop calls return the same completed take, allowing the host to retry saving.
 
+A clip can retain its last picture after its edited source window. Pass `holdEndMs` in
+timeline milliseconds on that `MergeClip`. Preview and export play the existing trim and
+speed, then hold its last displayed frame for the requested time. Source audio ends with
+the moving picture. Narration continues through the hold and the next cut moves later.
+
 Preview and export take the same `MergeOptions.voiceover` entries
 (`uri`, `timelineStartMs`, `sourceStartMs`, `sourceEndMs`, optional `playbackRate`), plus independent `sourceMuted` and
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
@@ -101,7 +106,9 @@ above apply, with these differences:
   furthest of its sequence players (the narration lanes' among them), which runs tens of
   milliseconds from the picture as playback starts. Before the anchor settles, a picture that
   doesn't move within a second of the press, or stops 1.25 s after its first frame, cancels the
-  take, and so does an estimate more than the tolerance from the settled anchor. A take whose
+  take. Two successive frame estimates outside the settled anchor's tolerance also cancel it.
+  Media3 can briefly buffer and release a single frame late when switching from a frozen image
+  to a video. The stall check continues during buffering. A take whose
   picture ends sooner (a fit take started in the final beat) settles on the frames shown. After
   that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
   row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two

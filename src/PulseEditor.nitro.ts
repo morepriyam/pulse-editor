@@ -66,6 +66,8 @@ export interface MergeClip {
   /** Mirror horizontally, after the rotation. */
   flipped: boolean;
   crop?: MergeCrop;
+  /** Keep the final displayed video frame for this many timeline ms, with silent source audio. */
+  holdEndMs?: number;
 }
 
 export interface MergeAudio {

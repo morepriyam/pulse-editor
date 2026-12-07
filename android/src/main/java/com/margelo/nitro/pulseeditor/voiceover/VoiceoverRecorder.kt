@@ -103,6 +103,10 @@ internal class VoiceoverRecorder(
   /** The take's stall decisions, at the composition's frame rate. */
   private var stalls = VoiceoverStallWatch(30.0)
 
+  /** CompositionPlayer may briefly buffer between a frozen frame and the next video. */
+  private val Player.bufferingToPlay: Boolean
+    get() = playWhenReady && playbackState == Player.STATE_BUFFERING
+
   /** While playing: the picture keeps to the capture clock, and its first moving frame comes. */
   private val watchdog = object : Runnable {
     override fun run() {
@@ -116,7 +120,7 @@ internal class VoiceoverRecorder(
           interrupt(STALLED)
           return
         }
-      } else if (p.isPlaying && stalls.tick(pictureMs(p, now), startMs, (now - anchorNs) / 1e6)) {
+      } else if ((p.isPlaying || p.bufferingToPlay) && stalls.tick(pictureMs(p, now), startMs, (now - anchorNs) / 1e6)) {
         interrupt(STALLED)
         return
       }
@@ -259,7 +263,7 @@ internal class VoiceoverRecorder(
       // overrun from a phrase too long to fit.
       if (allowsOverrun) return
       finish()
-    } else interrupt(STOPPED)
+    } else if (!p.bufferingToPlay) interrupt(STOPPED)
   }
 
   /** The person paused (the view's pause()). */
