@@ -65,6 +65,8 @@ internal class VoiceoverRecorder(
   private var recording = false
   private var stopping = false
   private var allowsOverrun = false
+  private var holdPicture = false
+  val holdingPicture: Boolean get() = recording && holdPicture
   private var pressNs = 0L
   private var anchorNs = UNSET
   private var firstFrameNs = UNSET
@@ -154,7 +156,7 @@ internal class VoiceoverRecorder(
     }
   }
 
-  fun start(allowEndOverrun: Boolean, done: (Result<Double>) -> Unit) {
+  fun start(allowEndOverrun: Boolean, holdPicture: Boolean, done: (Result<Double>) -> Unit) {
     val p = host.player
     if (p == null || !host.settled() || recording || stopping) {
       done(Result.failure(VoiceoverError(0, "Wait for the preview to finish loading before recording.")))
@@ -162,7 +164,7 @@ internal class VoiceoverRecorder(
     }
     p.pause()
     val start = p.currentPosition.toDouble()
-    if (start >= host.durationMs - 1) {
+    if (!holdPicture && start >= host.durationMs - 1) {
       done(Result.failure(VoiceoverError(0, "Move the playhead before the end to record voiceover.")))
       return
     }
@@ -174,6 +176,7 @@ internal class VoiceoverRecorder(
     }
     discardCompleted()
     allowsOverrun = allowEndOverrun
+    this.holdPicture = holdPicture
     startMs = start
     anchorNs = UNSET
     firstFrameNs = UNSET
@@ -184,9 +187,15 @@ internal class VoiceoverRecorder(
     p.volume = 0f
     recording = true
     pressNs = System.nanoTime()
-    p.play()
-    main.removeCallbacks(watchdog)
-    main.postDelayed(watchdog, WATCH_MS)
+    if (holdPicture) {
+      // A paused image has no advancing frame to wait for, including a one-frame clip.
+      anchorNs = pressNs
+      capture.begin(anchorNs / 1e9)
+    } else {
+      p.play()
+      main.removeCallbacks(watchdog)
+      main.postDelayed(watchdog, WATCH_MS)
+    }
     done(Result.success(start))
   }
 
@@ -208,7 +217,7 @@ internal class VoiceoverRecorder(
 
   /** A frame released on its way to the screen (VideoFrameMetadataListener), on main. */
   fun onFrame(presentationTimeUs: Long, releaseTimeNs: Long) {
-    if (!recording) return
+    if (!recording || holdPicture) return
     if (firstFrameNs == UNSET) {
       if (!VoiceoverTiming.isMovingFrame(presentationTimeUs, releaseTimeNs, startMs, pressNs)) return
       firstFrameNs = releaseTimeNs + DISPLAY_LATENCY_NS
@@ -241,7 +250,7 @@ internal class VoiceoverRecorder(
   }
 
   fun onPlayingChanged(isPlaying: Boolean) {
-    if (!recording || isPlaying) return
+    if (!recording || holdPicture || isPlaying) return
     val p = host.player ?: return
     if (p.playbackState == Player.STATE_ENDED || p.currentPosition >= host.durationMs - 1) {
       // The picture ended before the anchor settled (a take started in the final beat).
@@ -300,16 +309,16 @@ internal class VoiceoverRecorder(
     }
     val duration = host.durationMs
     val elapsedMs = (now - anchor) / 1e6
-    val picture = pictureMs(p, now)
-    val end = VoiceoverCaptureWindow.endMs(picture, duration, startMs, elapsedMs, allowsOverrun)
-    if (end < duration - 1 && stalls.atRelease(picture, startMs, elapsedMs)) {
+    val picture = if (holdPicture) startMs else pictureMs(p, now)
+    val end = VoiceoverCaptureWindow.endMs(picture, duration, startMs, elapsedMs, allowsOverrun, holdPicture)
+    if (!holdPicture && end < duration - 1 && stalls.atRelease(picture, startMs, elapsedMs)) {
       stopping = true
       interrupt(STALLED)
       return
     }
     stopping = true
     restoreVolume()
-    host.time(min(end, duration), false)
+    host.time(if (holdPicture) startMs else min(end, duration), false)
     val gen = generation
     val start = startMs
     val press = pressNs

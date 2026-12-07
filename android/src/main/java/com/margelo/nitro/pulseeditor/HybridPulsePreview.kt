@@ -534,7 +534,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun play() {
     // A drag holds the picture.
-    main.post { if (!scrubbing) player?.play() }
+    main.post { if (!scrubbing && !voiceover.holdingPicture) player?.play() }
   }
 
   // Voiceover recording: voiceover/VoiceoverRecorder.kt holds the take. The preview forwards these
@@ -559,9 +559,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     return promise
   }
 
-  override fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double> {
+  override fun startVoiceover(allowEndOverrun: Boolean?, holdPicture: Boolean?): Promise<Double> {
     val promise = Promise<Double>()
-    main.post { voiceover.start(allowEndOverrun == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
+    main.post { voiceover.start(allowEndOverrun == true, holdPicture == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
     return promise
   }
 

@@ -12,6 +12,11 @@ owns the saved media and take list; recording never edits, splits or reorders vi
    picture holds its last frame while the microphone continues until release or Stop.
    This retains all speech so the host can determine whether the complete take fits its
    time and rate limits. Finishing capture emits the paused time at the picture end.
+   For narration over a single still, pass `startVoiceover(false, true)` to keep the current
+   picture paused. The same warm microphone captures from the press until release using the
+   input host clock, including at the last frame or on a one-frame clip. The returned take
+   uses the paused position as its timeline origin and `onTime` keeps reporting that position.
+   Choose either behavior on each press after one preparation.
    Playback is temporarily muted while recording; `MergeOptions` mute settings are untouched.
 3. Release: call `stopVoiceover()`. Video pauses immediately. Capture includes samples
    through that pause's timeline position, including a buffer delivered after the release.

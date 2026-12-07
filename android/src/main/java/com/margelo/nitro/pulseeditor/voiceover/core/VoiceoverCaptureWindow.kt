@@ -9,7 +9,8 @@ import kotlin.math.min
  * A port of ios/VoiceoverCaptureWindow.swift.
  */
 object VoiceoverCaptureWindow {
-  fun endMs(pictureMs: Double, durationMs: Double, startMs: Double, elapsedMs: Double, allowOverrun: Boolean): Double {
+  fun endMs(pictureMs: Double, durationMs: Double, startMs: Double, elapsedMs: Double, allowOverrun: Boolean, holdPicture: Boolean = false): Double {
+    if (holdPicture) return startMs + elapsedMs
     val end = min(durationMs, max(startMs, pictureMs))
     if (!allowOverrun || end < durationMs - 1) return end
     return max(end, startMs + elapsedMs)

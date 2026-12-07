@@ -104,6 +104,10 @@ object VoiceoverRecordingMain {
     same(s, "at the end without fit: the end", end(10_000.0, 9000.0, fit = false), 10_000.0)
     same(s, "at the end with fit: the capture clock", end(10_000.0, 9000.0), 11_000.0)
     same(s, "excess audio kept for the host to decline the fit", end(10_000.0, 10_400.0), 12_400.0)
+    same(s, "a held one-frame still at the end uses the input clock",
+      VoiceoverCaptureWindow.endMs(33.0, 33.0, 33.0, 4250.0, allowOverrun = false, holdPicture = true), 4283.0)
+    same(s, "a held still in the middle can end before the next beat",
+      VoiceoverCaptureWindow.endMs(2000.0, 10_000.0, 2000.0, 250.0, allowOverrun = false, holdPicture = true), 2250.0)
     same(s, "a paused time before the start: the start", end(1500.0, 10.0), 2000.0)
   }
 

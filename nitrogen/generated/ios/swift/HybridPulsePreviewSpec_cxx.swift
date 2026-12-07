@@ -208,11 +208,18 @@ open class HybridPulsePreviewSpec_cxx {
   }
 
   @inline(__always)
-  public final func startVoiceover(allowEndOverrun: bridge.std__optional_bool_) -> bridge.Result_std__shared_ptr_Promise_double___ {
+  public final func startVoiceover(allowEndOverrun: bridge.std__optional_bool_, holdPicture: bridge.std__optional_bool_) -> bridge.Result_std__shared_ptr_Promise_double___ {
     do {
       let __result = try self.__implementation.startVoiceover(allowEndOverrun: { () -> Bool? in
         if bridge.has_value_std__optional_bool_(allowEndOverrun) {
           let __unwrapped = bridge.get_std__optional_bool_(allowEndOverrun)
+          return __unwrapped
+        } else {
+          return nil
+        }
+      }(), holdPicture: { () -> Bool? in
+        if bridge.has_value_std__optional_bool_(holdPicture) {
+          let __unwrapped = bridge.get_std__optional_bool_(holdPicture)
           return __unwrapped
         } else {
           return nil
