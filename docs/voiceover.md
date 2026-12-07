@@ -51,9 +51,12 @@ the moving picture. Narration continues through the hold and the next cut moves 
 Preview and export take the same `MergeOptions.voiceover` entries
 (`uri`, `timelineStartMs`, `sourceStartMs`, `sourceEndMs`, optional `playbackRate`), plus independent `sourceMuted` and
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
-clip boundaries and overlap. The native mix accepts rates from 1 through 1.25, defaulting to 1.
-It plays the trimmed source interval at the requested rate with spectral pitch preservation.
-The host calculates the rate and persists the fit choice.
+clip boundaries and overlap. The host splits a single recording into consecutive source windows wherever
+the picture changes its playback rate. Each window keeps its original pitch at its effective
+rate, including rates below 1. The authored fit rate of 1 through 1.25 is multiplied by
+the ratio of the current and recorded picture speeds (each 0.25 through 4). The nominal result
+is 1/16 through 20. The native mix accepts 1/32 through 32 to allow for rounding at measured
+cuts within the pitch-preserving range common to both platforms. An omitted rate defaults to 1.
 
 ### Android preview and export
 
@@ -70,9 +73,9 @@ iPhone previews and exports with its narration:
   separate lanes and mix.
 - **Preview.** Each take is clipped to its window and retimed at its rate with pitch kept.
   `voiceoverMuted` adds no lanes; `sourceMuted` drops the clips' sound and keeps the lanes.
-- **Export.** A take is read from its file's start and cut exactly by `TrimAudioProcessor`, as a
-  clip's sound is. Both the join and the encode work, and either way one AAC track carries the
-  mix.
+- **Export.** PCM recordings (WAV and CAF) seek directly to each source window. An encoded input
+  is decoded from its start to preserve its priming. After retiming, `TrimAudioProcessor` cuts each
+  window to its exact output sample count. Both join and encode produce one AAC track for the mix.
 
 ### Android recording
 

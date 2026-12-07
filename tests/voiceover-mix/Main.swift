@@ -23,7 +23,7 @@ import AVFoundation
       VoiceoverAudio(uri: root.appendingPathComponent("fitted.caf").path, timelineStartMs: 50_000,
         sourceStartMs: 2000, sourceEndMs: 14_000, playbackRate: 1.2)
     ]
-    for rate in [0.9, 1.251, Double.infinity, Double.nan] {
+    for rate in [0.0, 0.0312, 32.001, Double.infinity, Double.nan] {
       var take = fitted[0]
       take.playbackRate = rate
       do {
@@ -79,6 +79,34 @@ import AVFoundation
     try FileManager.default.moveItem(at: fileURL(result.uri), to: output)
     precondition(abs(result.durationMs - 50_000) < 50)
     print("retimed: \(result.durationMs) ms, narration spans sped-up clip boundaries")
+
+    // One recording spans five beats. Exercise both ends of the effective mix range,
+    // including its allowance for measured picture windows rounded to whole milliseconds.
+    let spoken = root.appendingPathComponent("markers.caf").path
+    let sections: [(sourceMs: Double, endMs: Double, atMs: Double, rate: Double)] = [
+      (0, 2000, 0, 1), (2000, 6000, 2000, 2), (6000, 8000, 4000, 0.5),
+      (8000, 24_000, 8000, 32), (24_000, 24_250, 8500, 0.03125),
+    ]
+    let words = sections.map { section in
+      VoiceoverAudio(uri: spoken, timelineStartMs: section.atMs, sourceStartMs: section.sourceMs,
+        sourceEndMs: section.endMs, playbackRate: section.rate)
+    }
+    let markerClips = sections.map { section in
+      MergeClip(uri: video.path, startMs: 0, endMs: (section.endMs - section.sourceMs) / section.rate,
+        speed: 1, muted: false, rotation: 0, flipped: false, crop: nil)
+    }
+    var markers = options
+    markers.sourceMuted = true
+    markers.voiceover = words
+    let markerPreview = try await Timeline.compose(markerClips.map { ($0, media) }, target: target,
+      voiceover: words, sourceMuted: true)
+    precondition(abs(Probe.ms(markerPreview.duration) - 16_500) < 1)
+    try await AudioEncode.run(markerPreview.composition, audio: markers.audio,
+      to: root.appendingPathComponent("markers-preview.mp4"), progress: { _ in })
+    let markerExport = try await Merge.run(markerClips, markers, progress: MergeProgress { _ in })
+    let markerOutput = root.appendingPathComponent("markers-export.mp4")
+    try? FileManager.default.removeItem(at: markerOutput)
+    try FileManager.default.moveItem(at: fileURL(markerExport.uri), to: markerOutput)
 
     // Extend a trimmed video before a different shot. Exercise the preview composition
     // and the actual exporter; verify.py inspects the decoded picture and sound.

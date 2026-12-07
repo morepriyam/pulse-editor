@@ -83,24 +83,24 @@ object Merge {
     val takes = options.voiceover?.toList().orEmpty()
     if (takes.isEmpty()) return emptyList()
     val files = coroutineScope {
-      takes.mapIndexed { i, take ->
+      takes.withIndex().distinctBy { it.value.uri }.map { (index, take) ->
         async(Dispatchers.IO) {
           try {
-            probe?.invoke(take.uri) ?: Probe.read(context, take.uri)
+            take.uri to (probe?.invoke(take.uri) ?: Probe.read(context, take.uri))
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             val reason = generateSequence(e as Throwable) { it.cause }.last().message ?: e.javaClass.simpleName
-            throw MergeException("Voiceover take ${i + 1} (${take.uri.substringAfterLast('/')}): $reason")
+            throw MergeException("Voiceover take ${index + 1} (${take.uri.substringAfterLast('/')}): $reason")
           }
         }
-      }.awaitAll()
+      }.awaitAll().toMap()
     }
-    files.forEachIndexed { i, file ->
-      if (file.audio == null) throw MergeException("Voiceover take ${i + 1} has no audio.")
-    }
-    val narration = takes.zip(files).map { (take, file) ->
-      NarrationTake(take.uri, take.timelineStartMs, take.sourceStartMs, take.sourceEndMs, take.playbackRate, file.durationMs.takeIf { it >= 0 })
+    val narration = takes.mapIndexed { index, take ->
+      val file = files.getValue(take.uri)
+      val audio = file.audio ?: throw MergeException("Voiceover take ${index + 1} has no audio.")
+      NarrationTake(take.uri, take.timelineStartMs, take.sourceStartMs, take.sourceEndMs, take.playbackRate,
+        file.durationMs.takeIf { it >= 0 }, sourceIsPcm = audio.codec == "raw")
     }
     return try {
       NarrationLanes.plan(narration, pictureUs)

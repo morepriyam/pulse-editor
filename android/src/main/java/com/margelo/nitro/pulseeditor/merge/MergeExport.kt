@@ -154,12 +154,20 @@ internal object MergeExport {
     return sequence.build()
   }
 
-  /** A narration take for export: read from the file's start, retimed with natural pitch, its window cut
-   * exactly by [TrimAudioProcessor] (in timeline time, as a clip's sound), in the recorder's layout. */
+  /** The recording's source window. A PCM WAV or CAF can seek directly to the requested sample. */
+  internal fun narrationWindow(part: NarrationPart): MediaItem =
+    MediaItem.Builder().setUri(mediaUri(part.uri)).setClippingConfiguration(
+      MediaItem.ClippingConfiguration.Builder().setStartPositionUs(part.sourceStartUs).setEndPositionUs(part.sourceEndUs).build(),
+    ).build()
+
+  /** A PCM span starts at its own sample so multiple windows never decode the whole recording
+   * repeatedly. Compressed input retains the original decoder priming by trimming from the file start. */
   private fun narrationItem(part: NarrationPart, options: MergeOptions): EditedMediaItem {
-    val item = EditedMediaItem.Builder(MediaItem.fromUri(mediaUri(part.uri))).setRemoveVideo(true)
+    val media = if (part.sourceIsPcm) narrationWindow(part) else MediaItem.fromUri(mediaUri(part.uri))
+    val item = EditedMediaItem.Builder(media).setRemoveVideo(true)
     speed(part.rate)?.let { item.setSpeed(it) }
-    val trim = TrimAudioProcessor(skipUs = (part.sourceStartUs / part.rate).roundToLong(), durationUs = part.timelineUs)
+    val skipUs = if (part.sourceIsPcm) 0L else (part.sourceStartUs / part.rate).roundToLong()
+    val trim = TrimAudioProcessor(skipUs = skipUs, durationUs = part.timelineUs)
     val processors = listOf(trim) + audioProcessors(options.audio.sampleRate.roundToInt(), options.audio.channels.roundToInt())
     return item.setEffects(Effects(processors, emptyList())).build()
   }

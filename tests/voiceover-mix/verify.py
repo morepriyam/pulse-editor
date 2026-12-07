@@ -33,6 +33,19 @@ def magnitude(samples, at, hz, length=0.05):
 
 short_slots = [(2, 4), (5, 7), (18.5, 21.5), (39, 41), (58, 60)]
 summary = {}
+# Check each side of each change, including the end of the spoken recording, in the preview's
+# composition and in the exported MP4. One second of source takes 0.5 s at 2× and 2 s at 0.5×.
+markers = [(0.5, 440), (1.9, 550), (2.1, 660), (2.7, 770), (3.2, 880), (3.9, 990),
+           (4.15, 1100), (5.8, 1100), (6.1, 1210), (7.9, 1210),
+           (8.1, 1430), (8.4, 1870), (8.9, 2090), (16.25, 2090)]
+for name in ['preview', 'export']:
+    samples = audio(root / f'markers-{name}.mp4')
+    for at, hz in markers:
+        level = magnitude(samples, at, hz, .04)
+        assert level > .03, (name, at, hz, level)
+summary['oneRecordingAcrossCuts'] = {'rates': [1, 2, .5, 32, 1/32], 'pitchMarkers': markers}
+print('One recording: all pitch and timing markers across five rates passed.', flush=True)
+
 # The last frame of a trimmed moving shot holds for 1.5 s. The next cut is at 3 s.
 def decode_frames(path):
     return subprocess.check_output([

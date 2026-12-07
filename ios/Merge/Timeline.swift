@@ -116,19 +116,29 @@ enum Timeline {
     _ takes: [VoiceoverAudio], into composition: AVMutableComposition, duration: CMTime
   ) async throws -> [AVMutableCompositionTrack] {
     var tracks: [AVMutableCompositionTrack] = []
+    // AVAssetTrack only weakly references its asset. Keep both alive while inserting windows.
+    var sourcesByURI: [String: (asset: AVURLAsset, tracks: [AVAssetTrack])] = [:]
     for take in takes {
       try Task.checkCancellation()
       let rate = take.playbackRate ?? 1
-      guard rate.isFinite, (1...1.25).contains(rate), take.timelineStartMs.isFinite, take.sourceStartMs.isFinite, take.sourceEndMs.isFinite,
+      // Edited picture rates nominally span 1/16…20×; measured cut times can round outside
+      // that range. AVFoundation spectral time-pitch preserves sound through 1/32…32×.
+      guard rate.isFinite, (0.03125...32).contains(rate), take.timelineStartMs.isFinite, take.sourceStartMs.isFinite, take.sourceEndMs.isFinite,
             take.timelineStartMs >= 0, take.sourceStartMs >= 0,
             take.sourceEndMs > take.sourceStartMs else {
         throw MergeError.invalid("A voiceover take has an invalid placement, trim or playback rate.")
       }
       let at = CMTime(seconds: take.timelineStartMs / 1000, preferredTimescale: 1_000_000)
       guard at < duration else { continue }
-      let asset = AVURLAsset(url: fileURL(take.uri))
-      let sources = try await Probe.audioTracks(of: asset)
-      guard !sources.isEmpty else { throw MergeError.failed("A voiceover take has no audio.") }
+      let sources: [AVAssetTrack]
+      if let cached = sourcesByURI[take.uri] {
+        sources = cached.tracks
+      } else {
+        let asset = AVURLAsset(url: fileURL(take.uri))
+        sources = try await Probe.audioTracks(of: asset)
+        guard !sources.isEmpty else { throw MergeError.failed("A voiceover take has no audio.") }
+        sourcesByURI[take.uri] = (asset, sources)
+      }
       let start = CMTime(seconds: take.sourceStartMs / 1000, preferredTimescale: 1_000_000)
       // Convert available picture time to source time before clipping. Otherwise a fitted
       // final take would lose precisely the tail the user recorded past the last frame.

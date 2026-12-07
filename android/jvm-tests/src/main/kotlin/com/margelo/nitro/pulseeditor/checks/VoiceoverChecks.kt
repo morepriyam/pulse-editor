@@ -47,7 +47,7 @@ fun main() {
 // --- NarrationLanes -------------------------------------------------------------------------
 
 private fun take(at: Double, from: Double, to: Double, rate: Double? = null, file: Double? = null, uri: String = "t") =
-  NarrationTake(uri, at, from, to, rate, file)
+  NarrationTake(uri, at, from, to, rate, file, sourceIsPcm = true)
 
 /** Each step's [start, end) on the timeline, and whether the steps tile 0..picture exactly. */
 private fun tiles(steps: List<NarrationStep>, pictureUs: Long): Boolean {
@@ -131,13 +131,27 @@ private fun narrationLanes() {
   val rated = manyParts[1]
   check(rated.timelineUs == Math.round(300_123 / 1.1), s, "a 1.1× part lasts its source / rate") { "${rated.timelineUs}" }
 
+  // Each window of one recording has the rate of its underlying footage. Extreme speed
+  // edits on a previously retimed clip remain valid with a fitted take.
+  val across = listOf(
+    take(0.0, 0.0, 2000.0), take(2000.0, 2000.0, 6000.0, rate = 2.0),
+    take(4000.0, 6000.0, 8000.0, rate = 0.5), take(8000.0, 8000.0, 24000.0, rate = 32.0),
+    take(8500.0, 24000.0, 24250.0, rate = 0.03125),
+  )
+  val acrossLane = NarrationLanes.plan(across, 16_500_000L).single()
+  val windows = acrossLane.filterIsInstance<NarrationStep.Play>().map { it.part }
+  check(windows.size == across.size && tiles(acrossLane, 16_500_000L), s, "five adjacent rates fill the edited picture")
+  check(windows.map { it.sourceEndUs } == listOf(2_000_000L, 6_000_000L, 8_000_000L, 24_000_000L, 24_250_000L), s,
+    "the end of every recorded window survives both slowing and speeding")
+  check(windows.zipWithNext().all { (left, right) -> left.timelineEndUs == right.timelineStartUs }, s, "no silence at a rate change")
+
   // Rates within 0.0001 of 1 play unchanged.
   check(NarrationLanes.parts(listOf(take(0.0, 0.0, 1000.0, rate = 1.00005)), picture).single().rate == 1.0, s, "a rate within 0.0001 of 1 is 1")
 
   // Invalid takes throw.
   for ((name, t) in listOf(
-    "rate below 1" to take(0.0, 0.0, 1000.0, rate = 0.9),
-    "rate above 1.25" to take(0.0, 0.0, 1000.0, rate = 1.3),
+    "rate below 1/32" to take(0.0, 0.0, 1000.0, rate = 0.0312),
+    "rate above 32" to take(0.0, 0.0, 1000.0, rate = 32.001),
     "NaN rate" to take(0.0, 0.0, 1000.0, rate = Double.NaN),
     "negative start" to take(-1.0, 0.0, 1000.0),
     "negative trim" to take(0.0, -1.0, 1000.0),
@@ -149,7 +163,7 @@ private fun narrationLanes() {
   check(throws { NarrationLanes.steps(listOf(part(0, 1000), part(500, 1500)), picture) } != null, s, "steps refuse overlapping parts")
 }
 
-private fun part(startUs: Long, endUs: Long) = NarrationPart("p", 0, endUs - startUs, 1.0, startUs, endUs)
+private fun part(startUs: Long, endUs: Long) = NarrationPart("p", 0, endUs - startUs, 1.0, startUs, endUs, sourceIsPcm = true)
 
 // --- CafHeader ------------------------------------------------------------------------------
 

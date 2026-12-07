@@ -80,10 +80,7 @@ internal object PreviewComposition {
 
   /** A narration take's window (frame-exact: CAF and WAV seek to any sample), retimed with natural pitch. */
   private fun narrationItem(part: NarrationPart, fileUs: Long?, options: MergeOptions): EditedMediaItem {
-    val mediaItem = MediaItem.Builder().setUri(mediaUri(part.uri)).setClippingConfiguration(
-      MediaItem.ClippingConfiguration.Builder().setStartPositionUs(part.sourceStartUs).setEndPositionUs(part.sourceEndUs).build(),
-    )
-    val item = EditedMediaItem.Builder(mediaItem.build()).setRemoveVideo(true)
+    val item = EditedMediaItem.Builder(MergeExport.narrationWindow(part)).setRemoveVideo(true)
     MergeExport.speed(part.rate)?.let { item.setSpeed(it) }
     val processors = audioProcessors(options.audio.sampleRate.roundToInt(), options.audio.channels.roundToInt())
     return item.setEffects(Effects(processors, emptyList())).setDurationUs(fileUs ?: part.sourceEndUs).build()
