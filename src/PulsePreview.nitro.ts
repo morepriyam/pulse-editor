@@ -71,7 +71,10 @@ export interface PulsePreviewMethods extends HybridViewMethods {
    * If allowEndOverrun, retain microphone audio past the last frame until Stop or release.
    * With holdPicture, keep the current frame paused and record until release on the input
    * clock. The take begins at the paused position and may extend past the timeline end. */
-  startVoiceover(allowEndOverrun?: boolean, holdPicture?: boolean): Promise<number>;
+  startVoiceover(
+    allowEndOverrun?: boolean,
+    holdPicture?: boolean
+  ): Promise<number>;
   /** Pause video and finish one take. Repeated calls return the same completed take. */
   stopVoiceover(): Promise<VoiceoverTake>;
   /** Discard an unfinished take and release microphone/session resources. */
