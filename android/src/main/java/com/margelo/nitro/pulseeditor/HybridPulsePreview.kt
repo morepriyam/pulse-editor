@@ -265,14 +265,14 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
         val narration = Merge.narration(context, options, pictureUs) { probe(it) }
         val fileDurationsUs = narration.flatten().filterIsInstance<NarrationStep.Play>().map { it.part.uri }.distinct()
           .associateWith { uri -> ((probes[uri]?.durationMs ?: -1.0) * 1000).roundToLong() }.filterValues { it > 0 }
-        val composition = PreviewComposition.build(list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
+        val composition = PreviewComposition.build(context, list, media, size.first, size.second, options.fps, narration, fileDurationsUs)
         var at = 0.0
         slots = list.zip(media).map { (c, m) ->
           val length = com.margelo.nitro.pulseeditor.merge.MergePlan.timelineMs(c, m)
           val trimStartMs = com.margelo.nitro.pulseeditor.merge.MergePlan.windowUs(c, m)?.let { it.first / 1000.0 } ?: 0.0
           val v = m.video
           // The layer is a plain player on a TextureView: no tone mapping (HDR, 10-bit), quarter turns only.
-          val layerOk = v != null && v.transfer == Transfer.SDR && v.bitDepth <= 8 && c.rotation.roundToInt() % 90 == 0
+          val layerOk = (c.holdEndMs ?: 0.0) <= 0 && v != null && v.transfer == Transfer.SDR && v.bitDepth <= 8 && c.rotation.roundToInt() % 90 == 0
           val upright = v?.let {
             if (it.rotation.roundToInt() % 180 == 90) VideoSize(it.height.toInt(), it.width.toInt()) else VideoSize(it.width.toInt(), it.height.toInt())
           }
@@ -534,7 +534,7 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
 
   override fun play() {
     // A drag holds the picture.
-    main.post { if (!scrubbing) player?.play() }
+    main.post { if (!scrubbing && !voiceover.holdingPicture) player?.play() }
   }
 
   // Voiceover recording: voiceover/VoiceoverRecorder.kt holds the take. The preview forwards these
@@ -559,9 +559,9 @@ class HybridPulsePreview(private val context: ThemedReactContext) : HybridPulseP
     return promise
   }
 
-  override fun startVoiceover(allowEndOverrun: Boolean?): Promise<Double> {
+  override fun startVoiceover(allowEndOverrun: Boolean?, holdPicture: Boolean?): Promise<Double> {
     val promise = Promise<Double>()
-    main.post { voiceover.start(allowEndOverrun == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
+    main.post { voiceover.start(allowEndOverrun == true, holdPicture == true) { result -> result.fold({ promise.resolve(it) }, { promise.reject(it) }) } }
     return promise
   }
 

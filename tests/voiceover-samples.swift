@@ -13,6 +13,11 @@ struct VoiceoverSamplesCheck {
     precondition(end(10_000, 9000, fit: false) == 10_000)
     precondition(end(10_000, 9000) == 11_000)
     precondition(end(10_000, 10_400) == 12_400) // Keep excess audio so the host can decline the fit.
+    // One-frame still at the end: release uses the input clock even though the picture never advanced.
+    precondition(VoiceoverCaptureWindow.endMs(pictureMs: 33, durationMs: 33, startMs: 33, elapsedMs: 4250,
+      allowOverrun: false, holdPicture: true) == 4283)
+    precondition(VoiceoverCaptureWindow.endMs(pictureMs: 2000, durationMs: 10_000, startMs: 2000, elapsedMs: 250,
+      allowOverrun: false, holdPicture: true) == 2250)
     var checked = 0
     for rate in [44_100.0, 48_000.0] {
       let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!

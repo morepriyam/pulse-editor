@@ -12,6 +12,11 @@ owns the saved media and take list; recording never edits, splits or reorders vi
    picture holds its last frame while the microphone continues until release or Stop.
    This retains all speech so the host can determine whether the complete take fits its
    time and rate limits. Finishing capture emits the paused time at the picture end.
+   For narration over a single still, pass `startVoiceover(false, true)` to keep the current
+   picture paused. The same warm microphone captures from the press until release using the
+   input host clock, including at the last frame or on a one-frame clip. The returned take
+   uses the paused position as its timeline origin and `onTime` keeps reporting that position.
+   Choose either behavior on each press after one preparation.
    Playback is temporarily muted while recording; `MergeOptions` mute settings are untouched.
 3. Release: call `stopVoiceover()`. Video pauses immediately. Capture includes samples
    through that pause's timeline position, including a buffer delivered after the release.
@@ -38,12 +43,20 @@ picture end when final-beat overrun is enabled. `durationMs` is source length
 and `sourceStartMs` its source trim. The input sample grid can move an edge by less than one
 sample. Repeated stop calls return the same completed take, allowing the host to retry saving.
 
+A clip can retain its last picture after its edited source window. Pass `holdEndMs` in
+timeline milliseconds on that `MergeClip`. Preview and export play the existing trim and
+speed, then hold its last displayed frame for the requested time. Source audio ends with
+the moving picture. Narration continues through the hold and the next cut moves later.
+
 Preview and export take the same `MergeOptions.voiceover` entries
 (`uri`, `timelineStartMs`, `sourceStartMs`, `sourceEndMs`, optional `playbackRate`), plus independent `sourceMuted` and
 `voiceoverMuted` flags. Unmuted tracks mix without automatic source ducking. Takes may span
-clip boundaries and overlap. The native mix accepts rates from 1 through 1.25, defaulting to 1.
-It plays the trimmed source interval at the requested rate with spectral pitch preservation.
-The host calculates the rate and persists the fit choice.
+clip boundaries and overlap. The host splits a single recording into consecutive source windows wherever
+the picture changes its playback rate. Each window keeps its original pitch at its effective
+rate, including rates below 1. The authored fit rate of 1 through 1.25 is multiplied by
+the ratio of the current and recorded picture speeds (each 0.25 through 4). The nominal result
+is 1/16 through 20. The native mix accepts 1/32 through 32 to allow for rounding at measured
+cuts within the pitch-preserving range common to both platforms. An omitted rate defaults to 1.
 
 ### Android preview and export
 
@@ -60,9 +73,9 @@ iPhone previews and exports with its narration:
   separate lanes and mix.
 - **Preview.** Each take is clipped to its window and retimed at its rate with pitch kept.
   `voiceoverMuted` adds no lanes; `sourceMuted` drops the clips' sound and keeps the lanes.
-- **Export.** A take is read from its file's start and cut exactly by `TrimAudioProcessor`, as a
-  clip's sound is. Both the join and the encode work, and either way one AAC track carries the
-  mix.
+- **Export.** PCM recordings (WAV and CAF) seek directly to each source window. An encoded input
+  is decoded from its start to preserve its priming. After retiming, `TrimAudioProcessor` cuts each
+  window to its exact output sample count. Both join and encode produce one AAC track for the mix.
 
 ### Android recording
 
@@ -96,7 +109,9 @@ above apply, with these differences:
   furthest of its sequence players (the narration lanes' among them), which runs tens of
   milliseconds from the picture as playback starts. Before the anchor settles, a picture that
   doesn't move within a second of the press, or stops 1.25 s after its first frame, cancels the
-  take, and so does an estimate more than the tolerance from the settled anchor. A take whose
+  take. Frame estimates that stay outside the settled anchor's tolerance for two watchdog
+  intervals (166 ms) also cancel it. Media3 can briefly buffer and release late frames when
+  switching from a frozen image to a video. The stall check continues during buffering. A take whose
   picture ends sooner (a fit take started in the final beat) settles on the frames shown. After
   that the tolerance is 50 ms or 1.5 frames, and a drift counts only on two watchdog ticks in a
   row (83 ms apart): frames reach the recorder through the main thread, and a hitch or two

@@ -127,8 +127,8 @@ namespace margelo::nitro::pulseeditor {
       auto __value = std::move(__result.value());
       return __value;
     }
-    inline std::shared_ptr<Promise<double>> startVoiceover(std::optional<bool> allowEndOverrun) override {
-      auto __result = _swiftPart.startVoiceover(allowEndOverrun);
+    inline std::shared_ptr<Promise<double>> startVoiceover(std::optional<bool> allowEndOverrun, std::optional<bool> holdPicture) override {
+      auto __result = _swiftPart.startVoiceover(allowEndOverrun, holdPicture);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }

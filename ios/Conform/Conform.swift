@@ -45,7 +45,7 @@ enum Conform {
         size: coded, transform: tag(degrees, coded: coded), canvas: canvas,
         fps: options.fps, bitrate: options.bitrate, audio: options.audio)
       let whole = MergeClip(
-        uri: uri, startMs: 0, endMs: 0, speed: 1, muted: false, rotation: 0, flipped: false, crop: nil)
+        uri: uri, startMs: 0, endMs: 0, speed: 1, muted: false, rotation: 0, flipped: false, crop: nil, holdEndMs: nil)
       let rendered = try await Render.timeline([(whole, media)], target: target, to: output, faststart: true) {
         progress($0 * 0.98)
       }

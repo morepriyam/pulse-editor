@@ -50,6 +50,8 @@ namespace margelo::nitro::pulseeditor {
       jboolean flipped = this->getFieldValue(fieldFlipped);
       static const auto fieldCrop = clazz->getField<JMergeCrop>("crop");
       jni::local_ref<JMergeCrop> crop = this->getFieldValue(fieldCrop);
+      static const auto fieldHoldEndMs = clazz->getField<jni::JDouble>("holdEndMs");
+      jni::local_ref<jni::JDouble> holdEndMs = this->getFieldValue(fieldHoldEndMs);
       return MergeClip(
         uri->toStdString(),
         startMs,
@@ -58,7 +60,8 @@ namespace margelo::nitro::pulseeditor {
         static_cast<bool>(muted),
         rotation,
         static_cast<bool>(flipped),
-        crop != nullptr ? std::make_optional(crop->toCpp()) : std::nullopt
+        crop != nullptr ? std::make_optional(crop->toCpp()) : std::nullopt,
+        holdEndMs != nullptr ? std::make_optional(holdEndMs->value()) : std::nullopt
       );
     }
 
@@ -68,7 +71,7 @@ namespace margelo::nitro::pulseeditor {
      */
     [[maybe_unused]]
     static jni::local_ref<JMergeClip::javaobject> fromCpp(const MergeClip& value) {
-      using JSignature = JMergeClip(jni::alias_ref<jni::JString>, double, double, double, jboolean, double, jboolean, jni::alias_ref<JMergeCrop>);
+      using JSignature = JMergeClip(jni::alias_ref<jni::JString>, double, double, double, jboolean, double, jboolean, jni::alias_ref<JMergeCrop>, jni::alias_ref<jni::JDouble>);
       static const auto clazz = javaClassStatic();
       static const auto create = clazz->getStaticMethod<JSignature>("fromCpp");
       return create(
@@ -80,7 +83,8 @@ namespace margelo::nitro::pulseeditor {
         value.muted,
         value.rotation,
         value.flipped,
-        value.crop.has_value() ? JMergeCrop::fromCpp(value.crop.value()) : nullptr
+        value.crop.has_value() ? JMergeCrop::fromCpp(value.crop.value()) : nullptr,
+        value.holdEndMs.has_value() ? jni::JDouble::valueOf(value.holdEndMs.value()) : nullptr
       );
     }
   };

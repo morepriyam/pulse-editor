@@ -7,7 +7,7 @@ struct ProbeVideo { let codec: String; let width, height, rotation: Double; let 
 struct ProbeAudio { let codec: String; let sampleRate, channels: Double }
 struct ProbeResult { let durationMs: Double; let video: ProbeVideo?; let audio: ProbeAudio? }
 struct MergeCrop { let x, y, w, h: Double }
-struct MergeClip { let uri: String; let startMs, endMs, speed: Double; let muted: Bool; let rotation: Double; let flipped: Bool; let crop: MergeCrop? }
+struct MergeClip { let uri: String; let startMs, endMs, speed: Double; let muted: Bool; let rotation: Double; let flipped: Bool; let crop: MergeCrop?; var holdEndMs: Double? = nil }
 struct MergeAudio { let sampleRate, channels: Double }
 struct VoiceoverAudio { let uri: String; let timelineStartMs, sourceStartMs, sourceEndMs: Double; var playbackRate: Double? = nil }
 struct MergeOptions { let width, height, fps, bitrate: Double; let audio: MergeAudio; var voiceover: [VoiceoverAudio]?; var sourceMuted: Bool?; var voiceoverMuted: Bool? }

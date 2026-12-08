@@ -104,6 +104,10 @@ object VoiceoverRecordingMain {
     same(s, "at the end without fit: the end", end(10_000.0, 9000.0, fit = false), 10_000.0)
     same(s, "at the end with fit: the capture clock", end(10_000.0, 9000.0), 11_000.0)
     same(s, "excess audio kept for the host to decline the fit", end(10_000.0, 10_400.0), 12_400.0)
+    same(s, "a held one-frame still at the end uses the input clock",
+      VoiceoverCaptureWindow.endMs(33.0, 33.0, 33.0, 4250.0, allowOverrun = false, holdPicture = true), 4283.0)
+    same(s, "a held still in the middle can end before the next beat",
+      VoiceoverCaptureWindow.endMs(2000.0, 10_000.0, 2000.0, 250.0, allowOverrun = false, holdPicture = true), 2250.0)
     same(s, "a paused time before the start: the start", end(1500.0, 10.0), 2000.0)
   }
 
@@ -549,7 +553,7 @@ object VoiceoverRecordingMain {
     val held = estimates(138.3, 71.6, 10, 87.8, 31)
     same(s, "a frame held a refresh as playback starts: the anchor is the picture's after it", VoiceoverTiming.settledAnchorNs(held, held[0].first, 1_000_000_000), 87_800_000L)
     same(s, "a take released within half a second: the median of its frames", VoiceoverTiming.settledAnchorNs(skipped.take(5), skipped[0].first, 1_000_000_000), 129_300_000L)
-    // A shift while settling: an estimate 60 ms off in the second half cancels; the device
+    // A shift while settling: sustained drift of 60 ms in the second half cancels; the device
     // patterns (a frame skipped or held in the first half, 12 ms spread later) don't.
     val w = VoiceoverStallWatch(30.0)
     check(!w.shiftedWhileSettling(skipped, skipped[0].first, 95_900_000L), s, "settle: a frame skipped as playback starts is no shift")
@@ -557,6 +561,15 @@ object VoiceoverRecordingMain {
     check(!w.shiftedWhileSettling(spread, spread[0].first, VoiceoverTiming.settledAnchorNs(spread, spread[0].first, 1_000_000_000)), s, "settle: 12 ms of refresh spread is no shift")
     val shifted = estimates(163.0, 95.9, 25, 155.9, 31)
     check(w.shiftedWhileSettling(shifted, shifted[0].first, VoiceoverTiming.settledAnchorNs(shifted, shifted[0].first, 1_000_000_000)), s, "settle: the picture 60 ms later in the second half cancels")
+    // Timed image -> H.264: the first decoded frame arrived 81 ms late, then the output caught up.
+    val cut = estimates(35.0, 18.0, 31, 18.0, 31).toMutableList()
+    cut[17] = cut[17].first to 99_000_000L
+    check(!w.shiftedWhileSettling(cut, cut[0].first, 18_000_000L), s, "settle: one late frame at a cut leaves the take aligned")
+    cut[20] = cut[20].first to 99_000_000L
+    val decoderBurst = cut.filterIndexed { i, _ -> i !in 18..19 }
+    check(!w.shiftedWhileSettling(decoderBurst, cut[0].first, 18_000_000L), s, "settle: two late decoder frames 100 ms apart recover on time")
+    for (i in 18..23) cut[i] = cut[i].first to 99_000_000L
+    check(w.shiftedWhileSettling(cut, cut[0].first, 18_000_000L), s, "settle: a persistent 81 ms shift at the cut cancels the take")
     // (1) A fit take started in the final beat: the picture ends 0.3 s after its first moving frame.
     same(s, "settle: not due 0.3 s into the picture", w.settleDue(1_300_000_000, 1_000_000_000, ended = false), false)
     same(s, "settle: due when the picture ended first (fit take in the final beat)", w.settleDue(1_300_000_000, 1_000_000_000, ended = true), true)

@@ -17,7 +17,7 @@ enum FrameGrab {
 
     let clip = MergeClip(
       uri: uri, startMs: 0, endMs: 0, speed: 1, muted: false,
-      rotation: options.rotation, flipped: options.flipped, crop: options.crop)
+      rotation: options.rotation, flipped: options.flipped, crop: options.crop, holdEndMs: nil)
     // The edited picture's size first, then the output: that size fitted into the maximum.
     let content = MergeGeometry(
       clip: clip, sourceSize: size, sourceTransform: transform,

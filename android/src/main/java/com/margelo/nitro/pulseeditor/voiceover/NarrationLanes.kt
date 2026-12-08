@@ -11,10 +11,11 @@ class NarrationTake(
   val timelineStartMs: Double,
   val sourceStartMs: Double,
   val sourceEndMs: Double,
-  /** Pitch-preserving rate, 1 through 1.25 (null = 1). */
+  /** Effective rate for this source window, after fitting and picture speed edits (null = 1). */
   val rate: Double?,
   /** The take file's length, ms (null when unknown): the part past it is left out, as on iOS. */
   val fileDurationMs: Double?,
+  val sourceIsPcm: Boolean,
 )
 
 /** What plays of a take: its source window, µs, at `rate`, from `timelineStartUs` to `timelineEndUs`. */
@@ -25,6 +26,7 @@ class NarrationPart(
   val rate: Double,
   val timelineStartUs: Long,
   val timelineEndUs: Long,
+  val sourceIsPcm: Boolean,
 ) {
   val timelineUs: Long get() = timelineEndUs - timelineStartUs
 }
@@ -50,6 +52,10 @@ sealed class NarrationStep {
 object NarrationLanes {
   const val INVALID = "A voiceover take has an invalid placement, trim or playback rate."
 
+  // Match iOS spectral time-pitch. Whole-ms cut rounding can take the measured rate
+  // just outside the nominal 1/16…20× range from take fit and picture speed edits.
+  private val effectiveRates = 0.03125..32.0
+
   /** Rates within this of 1 play unchanged (as merge's clip speeds). */
   private const val UNIT_RATE_TOLERANCE = 0.0001
 
@@ -58,7 +64,7 @@ object NarrationLanes {
     for (take in takes) {
       val requested = take.rate ?: 1.0
       require(
-        requested.isFinite() && requested in 1.0..1.25 &&
+        requested.isFinite() && requested in effectiveRates &&
           take.timelineStartMs.isFinite() && take.sourceStartMs.isFinite() && take.sourceEndMs.isFinite() &&
           take.timelineStartMs >= 0 && take.sourceStartMs >= 0 && take.sourceEndMs > take.sourceStartMs,
       ) { INVALID }
@@ -72,7 +78,7 @@ object NarrationLanes {
       if (endUs <= startUs) continue
       val lengthUs = min(((endUs - startUs) / rate).roundToLong(), pictureUs - atUs)
       if (lengthUs <= 0) continue
-      parts += NarrationPart(take.uri, startUs, endUs, rate, atUs, atUs + lengthUs)
+      parts += NarrationPart(take.uri, startUs, endUs, rate, atUs, atUs + lengthUs, take.sourceIsPcm)
     }
     return parts
   }

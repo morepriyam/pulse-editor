@@ -41,7 +41,10 @@ data class MergeClip(
   val flipped: Boolean,
   @DoNotStrip
   @Keep
-  val crop: MergeCrop?
+  val crop: MergeCrop?,
+  @DoNotStrip
+  @Keep
+  val holdEndMs: Double?
 ) {
   /* primary constructor */
 
@@ -56,6 +59,7 @@ data class MergeClip(
       && Objects.deepEquals(this.rotation, other.rotation)
       && Objects.deepEquals(this.flipped, other.flipped)
       && Objects.deepEquals(this.crop, other.crop)
+      && Objects.deepEquals(this.holdEndMs, other.holdEndMs)
   }
 
   override fun hashCode(): Int {
@@ -67,7 +71,8 @@ data class MergeClip(
       muted,
       rotation,
       flipped,
-      crop
+      crop,
+      holdEndMs
     ).contentDeepHashCode()
   }
 
@@ -79,8 +84,8 @@ data class MergeClip(
     @Keep
     @Suppress("unused")
     @JvmStatic
-    private fun fromCpp(uri: String, startMs: Double, endMs: Double, speed: Double, muted: Boolean, rotation: Double, flipped: Boolean, crop: MergeCrop?): MergeClip {
-      return MergeClip(uri, startMs, endMs, speed, muted, rotation, flipped, crop)
+    private fun fromCpp(uri: String, startMs: Double, endMs: Double, speed: Double, muted: Boolean, rotation: Double, flipped: Boolean, crop: MergeCrop?, holdEndMs: Double?): MergeClip {
+      return MergeClip(uri, startMs, endMs, speed, muted, rotation, flipped, crop, holdEndMs)
     }
   }
 }

@@ -82,6 +82,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
   private var voiceoverRecording = false
   private var voiceoverStopping = false
   private var voiceoverAllowsOverrun = false
+  private var voiceoverHoldsPicture = false
   private var voiceoverStartHost = 0.0
   private var voiceoverStartMs = 0.0
   private var voiceoverFirstFrameMs = -1.0
@@ -101,7 +102,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       DispatchQueue.main.async {
         guard let self else { return }
         let playing = p.timeControlStatus == .playing
-        if !playing, self.voiceoverRecording {
+        if !playing, self.voiceoverRecording, !self.voiceoverHoldsPicture {
           if Self.ms(p.currentTime()) >= self.durationMs - 1 {
             if self.voiceoverAllowsOverrun {
               // Keep the microphone on its host clock until release. JS needs the whole take
@@ -338,7 +339,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     return promise
   }
 
-  func startVoiceover(allowEndOverrun: Bool?) throws -> Promise<Double> {
+  func startVoiceover(allowEndOverrun: Bool?, holdPicture: Bool?) throws -> Promise<Double> {
     let promise = Promise<Double>()
     DispatchQueue.main.async {
       guard self.ready, !self.rebuilding, !self.changed, !self.seeking, self.pendingSwap == nil, !self.voiceoverRecording, !self.voiceoverStopping,
@@ -347,7 +348,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
       }
       self.player.pause()
       let start = Self.ms(self.player.currentTime())
-      guard start < self.durationMs - 1 else {
+      guard holdPicture == true || start < self.durationMs - 1 else {
         promise.reject(withError: RuntimeError("Move the playhead before the end to record voiceover.")); return
       }
       let host = CMClockGetTime(CMClockGetHostTimeClock())
@@ -355,6 +356,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         try self.voiceoverCapture.start(hostSeconds: host.seconds)
         self.discardCompletedVoiceover()
         self.voiceoverAllowsOverrun = allowEndOverrun == true
+        self.voiceoverHoldsPicture = holdPicture == true
         self.voiceoverStartHost = host.seconds
         self.voiceoverStartMs = start
         self.voiceoverFirstFrameMs = -1
@@ -364,7 +366,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
         self.resumeAfterSwap = false
         // The paused seek has already landed. An explicit item time would request another
         // seek here; .invalid starts its current frame with the shared host-clock anchor.
-        self.player.setRate(1, time: .invalid, atHostTime: host)
+        if !self.voiceoverHoldsPicture { self.player.setRate(1, time: .invalid, atHostTime: host) }
         promise.resolve(withResult: start)
       } catch { promise.reject(withError: error) }
     }
@@ -389,8 +391,8 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     player.pause()
     let host = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     let end = VoiceoverCaptureWindow.endMs(pictureMs: Self.ms(player.currentTime()), durationMs: durationMs,
-      startMs: voiceoverStartMs, elapsedMs: (host - voiceoverStartHost) * 1000, allowOverrun: voiceoverAllowsOverrun)
-    if end < durationMs - 1,
+      startMs: voiceoverStartMs, elapsedMs: (host - voiceoverStartHost) * 1000, allowOverrun: voiceoverAllowsOverrun, holdPicture: voiceoverHoldsPicture)
+    if !voiceoverHoldsPicture, end < durationMs - 1,
       abs((host - voiceoverStartHost) * 1000 - (end - voiceoverStartMs)) > max(20, 1000 / max(1, options.fps)) {
       interruptVoiceover(reason: "Voiceover was cancelled because video playback stalled. Try recording again.")
       return
@@ -398,7 +400,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     voiceoverRecording = false
     voiceoverStopping = true
     player.isMuted = voiceoverPreviousMute
-    onTime(min(end, durationMs), false)
+    onTime(voiceoverHoldsPicture ? voiceoverStartMs : min(end, durationMs), false)
     let generation = voiceoverGeneration
     let start = voiceoverStartMs
     let startHost = voiceoverStartHost
@@ -476,6 +478,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
 
   func play() throws {
     DispatchQueue.main.async {
+      guard !(self.voiceoverRecording && self.voiceoverHoldsPicture) else { return }
       // setRate(_:time:atHostTime:) raises an Objective-C exception ("cannot service a
       // synchronized playback request ... until its status is AVPlayerStatusReadyToPlay"), which
       // kills the app (#365). A timeline that failed to build, or a failed item, has nothing to
@@ -668,7 +671,7 @@ final class HybridPulsePreview: HybridPulsePreviewSpec {
     guard let output = frameOutput else { return }
     let t = output.itemTime(forHostTime: link.targetTimestamp)
     if output.hasNewPixelBuffer(forItemTime: t), let frame = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
-      if voiceoverRecording, voiceoverFirstFrameMs < 0, Self.ms(t) > voiceoverStartMs + 1 {
+      if voiceoverRecording, !voiceoverHoldsPicture, voiceoverFirstFrameMs < 0, Self.ms(t) > voiceoverStartMs + 1 {
         voiceoverFirstFrameMs = (CACurrentMediaTime() - voiceoverStartHost) * 1000
       }
       lastFrame = frame

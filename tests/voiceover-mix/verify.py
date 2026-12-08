@@ -33,6 +33,53 @@ def magnitude(samples, at, hz, length=0.05):
 
 short_slots = [(2, 4), (5, 7), (18.5, 21.5), (39, 41), (58, 60)]
 summary = {}
+# Check each side of each change, including the end of the spoken recording, in the preview's
+# composition and in the exported MP4. One second of source takes 0.5 s at 2× and 2 s at 0.5×.
+markers = [(0.5, 440), (1.9, 550), (2.1, 660), (2.7, 770), (3.2, 880), (3.9, 990),
+           (4.15, 1100), (5.8, 1100), (6.1, 1210), (7.9, 1210),
+           (8.1, 1430), (8.4, 1870), (8.9, 2090), (16.25, 2090)]
+for name in ['preview', 'export']:
+    samples = audio(root / f'markers-{name}.mp4')
+    for at, hz in markers:
+        level = magnitude(samples, at, hz, .04)
+        assert level > .03, (name, at, hz, level)
+summary['oneRecordingAcrossCuts'] = {'rates': [1, 2, .5, 32, 1/32], 'pitchMarkers': markers}
+print('One recording: all pitch and timing markers across five rates passed.', flush=True)
+
+# The last frame of a trimmed moving shot holds for 1.5 s. The next cut is at 3 s.
+def decode_frames(path):
+    return subprocess.check_output([
+        'ffmpeg', '-v', 'error', '-i', str(path), '-t', '3.2', '-an',
+        '-f', 'rawvideo', '-pix_fmt', 'gray', '-',
+    ])
+
+held_path = root / 'held-export.mp4'
+pixels = decode_frames(held_path)
+frame_bytes = 160 * 96
+def frame(data, n):
+    return data[n * frame_bytes:(n + 1) * frame_bytes]
+
+def difference(a, b):
+    assert len(a) == len(b) == frame_bytes
+    return sum(abs(x - y) for x, y in zip(a, b)) / frame_bytes
+
+def frame_diff(a, b):
+    return difference(frame(pixels, a), frame(pixels, b))
+assert frame_diff(12, 44) > 8
+assert all(frame_diff(44, n) < 5 for n in range(45, 90))
+assert frame_diff(89, 90) > 30
+held_audio = audio(held_path)
+assert magnitude(held_audio, 1, 440) > .04 and magnitude(held_audio, 1, 880) > .04
+assert magnitude(held_audio, 2.5, 440) < .005 and magnitude(held_audio, 2.5, 880) > .04
+assert magnitude(held_audio, 3.2, 220) > .04
+source = decode_frames(root / 'moving.mp4')
+sped = decode_frames(root / 'held-sped-export.mp4')
+# From source frame 15 at 2×, the last playing frame is 15 + 29*2 = 73.
+for n in [29, 30, 44, 74]:
+    matches = [difference(frame(sped, n), frame(source, i)) for i in [72, 73, 74]]
+    assert matches.index(min(matches)) == 1, ('2x end hold', n, matches)
+print('Held video: moving picture, final frame, silent source tail, continuous narration, and next cut passed.', flush=True)
+
 for name in ['minute', 'takes', 'source-muted', 'voiceover-muted']:
     preview = audio(root / f'{name}-preview.mp4')
     exported = audio(root / f'{name}-export.mp4')

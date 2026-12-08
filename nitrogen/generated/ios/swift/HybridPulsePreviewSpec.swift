@@ -17,7 +17,7 @@ public protocol HybridPulsePreviewSpec_protocol: HybridObject, HybridView {
 
   // Methods
   func prepareVoiceover() throws -> Promise<Void>
-  func startVoiceover(allowEndOverrun: Bool?) throws -> Promise<Double>
+  func startVoiceover(allowEndOverrun: Bool?, holdPicture: Bool?) throws -> Promise<Double>
   func stopVoiceover() throws -> Promise<VoiceoverTake>
   func cancelVoiceover() throws -> Void
   func play() throws -> Void

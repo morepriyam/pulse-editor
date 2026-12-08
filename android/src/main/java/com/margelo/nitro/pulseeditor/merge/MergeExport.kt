@@ -1,6 +1,7 @@
 package com.margelo.nitro.pulseeditor.merge
 
 import android.content.Context
+import com.margelo.nitro.pulseeditor.FrameGrab
 import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
@@ -83,12 +84,12 @@ internal object MergeExport {
     narration: List<List<NarrationStep>>, join: Boolean, expectedMs: Double, output: File, progress: (Double) -> Unit,
   ): Transcode.Outcome =
     Transcode.run(
-      context, composition(clips, media, options, narration, join), output,
+      context, composition(context, clips, media, options, narration, join), output,
       Transcode.Settings(bitrate = options.bitrate.toInt(), durationMs = expectedMs, copyVideo = join), progress,
     )
 
-  private fun composition(
-    clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions, narration: List<List<NarrationStep>>, join: Boolean,
+  private suspend fun composition(
+    context: Context, clips: List<MergeClip>, media: List<ProbeResult>, options: MergeOptions, narration: List<List<NarrationStep>>, join: Boolean,
   ): Composition {
     val pairs = clips.zip(media)
     // Declare audio only when some clip has sound: muted or silent clips then get silence.
@@ -112,9 +113,7 @@ internal object MergeExport {
       // Video and audio in parallel sequences: the video clipped frame-accurately by Media3, the
       // audio read from each file's start and cut by TrimAudioProcessor (Media3's clipping lands
       // audio late, see there). Muted and silent clips are gaps of silence.
-      val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-        .addItems(pairs.map { (clip, m) -> videoItem(clip, m, options) })
-        .build()
+      val video = videoSequence(context, pairs, options, preview = false)
       Composition.Builder(listOf(video) + audio()).apply {
         // HDR sources are tone-mapped to SDR (inputs are normally conformed to SDR already).
         if (media.any { it.video?.transfer != null && it.video?.transfer != Transfer.SDR }) {
@@ -133,7 +132,11 @@ internal object MergeExport {
     val audio = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
     for ((clip, m) in pairs) {
       if (clip.muted || m.audio == null) audio.addGap((MergePlan.timelineMs(clip, m) * 1000).roundToLong())
-      else audio.addItem(audioItem(clip, m, options))
+      else {
+        audio.addItem(audioItem(clip, m, options))
+        val hold = MergePlan.holdMs(clip)
+        if (hold > 0) audio.addGap(hold * 1000)
+      }
     }
     return audio.build()
   }
@@ -151,14 +154,41 @@ internal object MergeExport {
     return sequence.build()
   }
 
-  /** A narration take for export: read from the file's start, retimed with natural pitch, its window cut
-   * exactly by [TrimAudioProcessor] (in timeline time, as a clip's sound), in the recorder's layout. */
+  /** The recording's source window. A PCM WAV or CAF can seek directly to the requested sample. */
+  internal fun narrationWindow(part: NarrationPart): MediaItem =
+    MediaItem.Builder().setUri(mediaUri(part.uri)).setClippingConfiguration(
+      MediaItem.ClippingConfiguration.Builder().setStartPositionUs(part.sourceStartUs).setEndPositionUs(part.sourceEndUs).build(),
+    ).build()
+
+  /** A PCM span starts at its own sample so multiple windows never decode the whole recording
+   * repeatedly. Compressed input retains the original decoder priming by trimming from the file start. */
   private fun narrationItem(part: NarrationPart, options: MergeOptions): EditedMediaItem {
-    val item = EditedMediaItem.Builder(MediaItem.fromUri(mediaUri(part.uri))).setRemoveVideo(true)
+    val media = if (part.sourceIsPcm) narrationWindow(part) else MediaItem.fromUri(mediaUri(part.uri))
+    val item = EditedMediaItem.Builder(media).setRemoveVideo(true)
     speed(part.rate)?.let { item.setSpeed(it) }
-    val trim = TrimAudioProcessor(skipUs = (part.sourceStartUs / part.rate).roundToLong(), durationUs = part.timelineUs)
+    val skipUs = if (part.sourceIsPcm) 0L else (part.sourceStartUs / part.rate).roundToLong()
+    val trim = TrimAudioProcessor(skipUs = skipUs, durationUs = part.timelineUs)
     val processors = listOf(trim) + audioProcessors(options.audio.sampleRate.roundToInt(), options.audio.channels.roundToInt())
     return item.setEffects(Effects(processors, emptyList())).build()
+  }
+
+  /** Both preview and export play the motion followed by a timed image of its final frame. */
+  internal suspend fun videoSequence(
+    context: Context, pairs: List<Pair<MergeClip, ProbeResult>>, options: MergeOptions, preview: Boolean,
+  ): EditedMediaItemSequence {
+    val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+    for ((clip, media) in pairs) {
+      val motion = videoItem(clip, media, options, capFrameRate = !preview)
+      sequence.addItem(if (preview) motion.buildUpon().setDurationUs((media.durationMs * 1000).roundToLong()).build() else motion)
+      val hold = MergePlan.holdMs(clip)
+      if (hold > 0) {
+        val frame = FrameGrab.heldFrame(context, clip, media, options)
+        val image = MediaItem.Builder().setUri(frame).setMimeType("image/png").setImageDurationMs(hold).build()
+        sequence.addItem(EditedMediaItem.Builder(image).setDurationUs(hold * 1000).setFrameRate(options.fps.roundToInt())
+          .setRemoveAudio(true).build())
+      }
+    }
+    return sequence.build()
   }
 
   /** A clip's picture: trimmed, retimed, with its geometry, capped at the frame rate. Shared
@@ -199,7 +229,7 @@ internal object MergeExport {
     val startUs = MergePlan.windowUs(clip, media)?.first ?: 0L
     val trim = TrimAudioProcessor(
       skipUs = (startUs / clip.speed).roundToLong(),
-      durationUs = (MergePlan.timelineMs(clip, media) * 1000).roundToLong(),
+      durationUs = (MergePlan.motionMs(clip, media) * 1000).roundToLong(),
     )
     return listOf(trim) + audioProcessors(options.audio.sampleRate.roundToInt(), options.audio.channels.roundToInt())
   }
@@ -211,7 +241,7 @@ internal object MergeExport {
     if (abs(rate - 1) > 0.0001) SpeedParameters(ConstantSpeed(rate.toFloat()), /* shouldMaintainPitch= */ true) else null
 
   /** The clip's edit, then a letterboxed fit onto the canvas. */
-  private fun videoEffects(clip: MergeClip, options: MergeOptions): List<Effect> =
+  internal fun videoEffects(clip: MergeClip, options: MergeOptions): List<Effect> =
     editEffects(clip.rotation, clip.flipped, clip.crop) + Presentation.createForWidthAndHeight(
       options.width.roundToInt(), options.height.roundToInt(), Presentation.LAYOUT_SCALE_TO_FIT)
 

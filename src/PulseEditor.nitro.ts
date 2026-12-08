@@ -66,6 +66,8 @@ export interface MergeClip {
   /** Mirror horizontally, after the rotation. */
   flipped: boolean;
   crop?: MergeCrop;
+  /** Keep the final displayed video frame for this many timeline ms, with silent source audio. */
+  holdEndMs?: number;
 }
 
 export interface MergeAudio {
@@ -73,13 +75,13 @@ export interface MergeAudio {
   channels: number;
 }
 
-/** A draft-level narration take, independent of video clip boundaries. */
+/** One rate-constant window of a narration recording, positioned on the edited timeline. */
 export interface VoiceoverAudio {
   uri: string;
   timelineStartMs: number;
   sourceStartMs: number;
   sourceEndMs: number;
-  /** Pitch-preserving narration rate from 1 through 1.25. Defaults to 1. */
+  /** Effective pitch-preserving rate for this window, from 1/32 through 32. Defaults to 1. */
   playbackRate?: number;
 }
 

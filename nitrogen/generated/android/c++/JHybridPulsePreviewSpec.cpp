@@ -168,9 +168,9 @@ namespace margelo::nitro::pulseeditor {
       return __promise;
     }();
   }
-  std::shared_ptr<Promise<double>> JHybridPulsePreviewSpec::startVoiceover(std::optional<bool> allowEndOverrun) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JBoolean> /* allowEndOverrun */)>("startVoiceover");
-    auto __result = method(_javaPart, allowEndOverrun.has_value() ? jni::JBoolean::valueOf(allowEndOverrun.value()) : nullptr);
+  std::shared_ptr<Promise<double>> JHybridPulsePreviewSpec::startVoiceover(std::optional<bool> allowEndOverrun, std::optional<bool> holdPicture) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(jni::alias_ref<jni::JBoolean> /* allowEndOverrun */, jni::alias_ref<jni::JBoolean> /* holdPicture */)>("startVoiceover");
+    auto __result = method(_javaPart, allowEndOverrun.has_value() ? jni::JBoolean::valueOf(allowEndOverrun.value()) : nullptr, holdPicture.has_value() ? jni::JBoolean::valueOf(holdPicture.value()) : nullptr);
     return [&]() {
       auto __promise = Promise<double>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& __boxedResult) {

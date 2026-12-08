@@ -29,12 +29,23 @@ class VoiceoverStallWatch(private val fps: Double) {
     firstShownNs != UNSET && (ended || latestShownNs - firstShownNs >= SETTLE_NS)
 
   /**
-   * The picture shifted while the anchor settled: an estimate it was settled from is further from
-   * it than the drift tolerance (Pixel 6a: those estimates stayed within 12 ms of the median).
+   * At a decoder transition a few late frames can arrive together before the output catches
+   * up. Judge a shift by how long it lasts on screen, on the same time scale as the watchdog.
    */
-  fun shiftedWhileSettling(estimates: List<Pair<Long, Long>>, firstShownNs: Long, anchorNs: Long): Boolean =
-    VoiceoverTiming.settleWindow(estimates, firstShownNs, SETTLE_NS)
-      .any { kotlin.math.abs(it.second - anchorNs) / 1e6 > VoiceoverTiming.driftToleranceMs(fps) }
+  fun shiftedWhileSettling(estimates: List<Pair<Long, Long>>, firstShownNs: Long, anchorNs: Long): Boolean {
+    val tolerance = VoiceoverTiming.driftToleranceMs(fps)
+    var firstDriftNs = UNSET
+    for ((shownNs, estimate) in VoiceoverTiming.settleWindow(estimates, firstShownNs, SETTLE_NS)) {
+      if (kotlin.math.abs(estimate - anchorNs) / 1e6 <= tolerance) {
+        firstDriftNs = UNSET
+      } else if (firstDriftNs == UNSET) {
+        firstDriftNs = shownNs
+      } else if (shownNs - firstDriftNs >= 2 * WATCH_MS * 1_000_000) {
+        return true
+      }
+    }
+    return false
+  }
 
   /** A playing tick: true when the picture has drifted on this tick and the one before. */
   fun tick(pictureMs: Double, startMs: Double, elapsedMs: Double): Boolean {
