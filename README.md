@@ -51,7 +51,7 @@ Checked 2026-10-14 against each project's own README, docs and npm page.
 | Editor UI | not yet ([planned](docs/timeline-editor.md)) | native trimmer screen with a thumbnail timeline | none |
 | Join clips | `merge`, with per-clip trims and edits | `merge`, among its headless APIs | through FFmpeg commands |
 | Live preview of the edited, multi-clip draft | `<PulsePreview>` | not listed in its README | none |
-| Head-to-head numbers | against Pulse's fork of react-native-video-trim ([Benchmarks](docs/benchmarks.md), [Differences](docs/differences.md)) | — | — |
+| Head-to-head numbers | against Pulse's fork of react-native-video-trim ([Benchmarks](docs/benchmarks.md), [Differences](docs/differences.md)) | n/a | n/a |
 
 Other packages people find: [react-native-video-processing](https://github.com/shahen94/react-native-video-processing) (last npm release 2022-09-08), FFmpegKitNext (ffmpeg-kit's README names it a source-only continuation), and [react-native-compressor](https://github.com/numandev1/react-native-compressor) (compression, a different job). Where pulse-editor is slower than Pulse's react-native-video-trim fork, and why: [Differences](docs/differences.md).
 
@@ -142,23 +142,23 @@ Headline numbers, Debug builds unless marked, from Pulse's on-device bench; RNVT
 | | iPhone 17 Pro Max | Galaxy S24 Ultra | Pixel 6a |
 |---|---|---|---|
 | Lip sync, worst audio − video (2× clip) | 0.0–0.1 ms (−25.0) · 10-13, 10-14 | 0.0 ms (−17.5) · 10-13 | 0.0 ms (−17.5) · 10-14 |
-| 2-minute join, 20 clips (RNVT) | 1.6 s (1.2 s) · 10-13 | 8.6 s (23.2 s); release APK 5.8 s · 10-13 | — |
-| Edited draft: trim, rotate + flip, crop, 2×, 0.5× muted (RNVT) | 3.2 s (2.9 s) · 10-13 | 4.2 s (8.2 s) · 10-13 | — |
-| iOS exports read by FFmpeg (20 / 40 clips) | 53 → 0 / 107 → 0 decode errors (#14) · 10-14 | — | — |
-| `conform`, 1080p re-encode | 5.0–7.1× realtime · 10-07 | 4.3–7.2× realtime · 10-07 | — |
-| `thumbnail`, per cover | 22–50 ms · 10-07 | median 15 ms; a file's first 144–516 ms · 10-13 | — |
-| `extractAudio`, 2-minute draft | 690 ms (Release 391 ms) · 10-13 | 1.0 s · 10-13 | — |
-| `probe`, median first read | 8 ms · 10-13 | 24 ms · 10-13 | — |
+| 2-minute join, 20 clips (RNVT) | 1.6 s (1.2 s) · 10-13 | 8.6 s (23.2 s); release APK 5.8 s · 10-13 | n/a |
+| Edited draft: trim, rotate + flip, crop, 2×, 0.5× muted (RNVT) | 3.2 s (2.9 s) · 10-13 | 4.2 s (8.2 s) · 10-13 | n/a |
+| iOS exports read by FFmpeg (20 / 40 clips) | 53 → 0 / 107 → 0 decode errors (#14) · 10-14 | n/a | n/a |
+| `conform`, 1080p re-encode | 5.0–7.1× realtime · 10-07 | 4.3–7.2× realtime · 10-07 | n/a |
+| `thumbnail`, per cover | 22–50 ms · 10-07 | median 15 ms; a file's first 144–516 ms · 10-13 | n/a |
+| `extractAudio`, 2-minute draft | 690 ms (Release 391 ms) · 10-13 | 1.0 s · 10-13 | n/a |
+| `probe`, median first read | 8 ms · 10-13 | 24 ms · 10-13 | n/a |
 | Preview seeks on the export's frame | 77 of 80, Release · 10-13; misses only in the 2× clip · 10-14 | 80 of 80 · 10-13 | 20 of 20 per draft, 20 clips 30 of 30, 40 clips 38 of 38 · 10-14 |
-| Preview seek p90 (target p95 ≤ 100 ms) | 56–64 ms, Release · 10-13 | 202–281 ms, accepted · 10-13 | — |
-| Preview while dragging (≥ 20/s) | 54–62 pictures/s, Release · 10-13 | ~31 seeks landed/s (drag layer) · 10-13 | — |
+| Preview seek p90 (target p95 ≤ 100 ms) | 56–64 ms, Release · 10-13 | 202–281 ms, accepted · 10-13 | n/a |
+| Preview while dragging (≥ 20/s) | 54–62 pictures/s, Release · 10-13 | ~31 seeks landed/s (drag layer) · 10-13 | n/a |
 | Preview playback (≥ 29 fps) | 30.1–30.2 fps · 10-13 | 28.7–29.2 fps · 10-13 | ~22 fps (24–27 with #13, a draft) · 10-13/14 |
 
 Dates are 2026. The S24 hasn't run the 2026-10-14 changes (#12, #14) yet.
 
 ## 🗺️ Status & roadmap
 
-Pulse is moving every native video method it uses from its react-native-video-trim (RNVT) fork into pulse-editor, **one method at a time**: added here, switched over in the app, tested on the phones. Every device result per step: [Migration](docs/migration.md).
+Pulse moved every native video method it used from its react-native-video-trim (RNVT) fork into pulse-editor, **one method at a time**: added here, switched over in the app, tested on the phones. The switch merged in [mieweb/pulse#240](https://github.com/mieweb/pulse/pull/240) on 2026-10-29; Pulse no longer depends on RNVT or FFmpeg. Every device result per step: [Migration](docs/migration.md).
 
 | # | Step | Replaces (RNVT) | iOS | Android |
 |---|---|---|---|---|
@@ -172,7 +172,7 @@ Pulse is moving every native video method it uses from its react-native-video-tr
 | 8 | `<PulsePreview>`: composition player | (needed by the editor) | ✅ | ✅ (paused seek and play after a paused seek: accepted Media3 limits) |
 | 9 | Timeline editor UI | `showEditor` | 📋 | 📋 |
 | 10 | File helpers to `expo-file-system` | `deleteFile`, `cleanFiles`, `saveToDocuments` | ✅ | ✅ (the sweep not yet run on Android) |
-| 11 | **Last commit:** remove the fork and FFmpeg, then merge | the fork | 📋 | 📋 |
+| 11 | **Last commit:** remove the fork and FFmpeg, then merge ([#240](https://github.com/mieweb/pulse/pull/240)) | the fork | ✅ | ✅ |
 
 ✅ done · ⏳ left to do · 📋 not started.
 
