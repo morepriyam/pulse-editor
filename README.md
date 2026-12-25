@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **This standalone repository is retired for Pulse development.**
+> File [new issues](https://github.com/mieweb/pulse/issues/new) and open pull requests in [mieweb/pulse](https://github.com/mieweb/pulse).
+> [Pulse #456](https://github.com/mieweb/pulse/pull/456) tracks the move to [`modules/pulse-editor`](https://github.com/mieweb/pulse/tree/0c6e11718d35701ed718473ca69e097647ccb96e/modules/pulse-editor), including the original Git history.
+> Older Pulse releases still use their pinned editor commits.
+
 <div align="center">
 
 <!-- logo: docs/assets/logo.svg (alt="pulse-editor logo", width="120") -->
@@ -35,7 +41,7 @@ pulse-editor is a video editing engine for React Native and Expo apps, written a
 **Use it** when your React Native or Expo app records or imports phone video and needs to cut, join and export it on the device, show the edited draft before exporting, or feed the audio to Whisper.
 
 **Look elsewhere (for now)** if you need:
-- **`npm install`:** it isn't on npm yet (0.1.0). Today you add it as a git submodule.
+- **Standalone installation.** New development takes place in the Pulse repository.
 - **A ready-made editor screen:** pulse-editor has no editor UI yet; a [timeline editor](docs/timeline-editor.md) is planned.
 - **Any codec or container:** it reads what the phone's own decoders read and exports H.264 + AAC MP4 (`conform` with `copyVideo: true` keeps the source's video codec). Filters, text, music, transitions and GIFs aren't in the API.
 - **Bare React Native, Expo Go, web, or older phones:** it's tested only in Pulse's Expo SDK 57 development build (native code doesn't run in Expo Go), on iOS 16.4+ and Android 10+. Android 7–9 (API 24–28) is supported for SDR video but not yet tested on a phone.
@@ -75,18 +81,8 @@ Other packages people find: [react-native-video-processing](https://github.com/s
 
 ## 📦 Install
 
-Not on npm yet (version 0.1.0). Pulse adds the repo as a git submodule and reads its TypeScript source directly, so there's no build step:
-
-```sh
-git submodule add https://github.com/morepriyam/pulse-editor.git modules/pulse-editor
-npm install react-native-nitro-modules@^0.37.1
-```
-
-Pulse then points TypeScript and Metro at the source (`tsconfig.json` `paths`, `metro.config.js` resolver); Expo's autolinking picks up the native code from `modules/`:
-
-```json
-"paths": { "@mieweb/pulse-editor": ["./modules/pulse-editor/src/index.tsx"] }
-```
+For new work, follow the [Pulse setup guide](https://github.com/mieweb/pulse#getting-started).
+To reproduce an older Pulse release, use the submodule revision pinned by that release.
 
 ## 🚀 Quick start
 
@@ -156,7 +152,7 @@ Headline numbers, Debug builds unless marked, from Pulse's on-device bench; RNVT
 
 Dates are 2026. The S24 hasn't run the 2026-10-14 changes (#12, #14) yet.
 
-## 🗺️ Status & roadmap
+## 🗺️ Historical roadmap
 
 Pulse moved every native video method it used from its react-native-video-trim (RNVT) fork into pulse-editor, **one method at a time**: added here, switched over in the app, tested on the phones. The switch merged in [mieweb/pulse#240](https://github.com/mieweb/pulse/pull/240) on 2026-10-29; Pulse no longer depends on RNVT or FFmpeg. Every device result per step: [Migration](docs/migration.md).
 
@@ -186,13 +182,13 @@ Pulse moved every native video method it used from its react-native-video-trim (
 Pass the clips, each with its trim and edit, to `merge`: it uses AVFoundation on iOS and Media3 Transformer on Android, copies what it can and re-encodes only what it must.
 
 **What should I use now that FFmpegKit is retired?**
-If your app trims, joins, crops, rotates or changes the speed of phone recordings, pulse-editor covers that with the platform frameworks, as long as a git submodule works for you until it's on npm. If you need FFmpeg's filters or codecs the phone can't decode, you still need an FFmpeg build.
+If your app trims, joins, crops, rotates or changes the speed of phone recordings, pulse-editor covers that with the platform frameworks. If you need FFmpeg's filters or codecs the phone can't decode, you still need an FFmpeg build.
 
 **Does it work with Expo?**
 Yes, in a development build: Pulse uses it on Expo SDK 57 through Expo's autolinking. It doesn't run in Expo Go, and bare React Native isn't tested.
 
 **Can I install it from npm?**
-Not yet. Version 0.1.0 is consumed as a git submodule (see [Install](#-install)).
+No. The editor is maintained as part of [Pulse](https://github.com/mieweb/pulse).
 
 **Does the preview really match the export?**
 It's tested screenshot by screenshot against the export of the same draft on the same device: 80 of 80 seeks on the S24, 77 of 80 on the iPhone (Release), every miss in a 2× clip.
@@ -208,16 +204,13 @@ Not yet. pulse-editor is the engine; a timeline editor built on `<PulsePreview>`
 
 ## 🛠️ Development
 
-Pulse consumes this repo as a git submodule at `modules/pulse-editor` and reads its TypeScript source directly, so there's no build step.
+See the [editor development guide in Pulse](https://github.com/mieweb/pulse/blob/0c6e11718d35701ed718473ca69e097647ccb96e/modules/pulse-editor/CONTRIBUTING.md) for the Yarn workspace, generated bindings and native checks.
 
-- **Where to edit:** make changes in the submodule inside Pulse, then commit and push here.
-- **When the spec changes:** after editing `src/PulseEditor.nitro.ts` or `src/PulsePreview.nitro.ts`, run `yarn install` and `yarn nitrogen`. Commit the regenerated `nitrogen/generated/` files, because Pulse builds from source and needs them.
-- **Updating Pulse:** in Pulse, `git add modules/pulse-editor` to record the new commit.
 - **Minimum OS versions:** iOS 16.4 (Expo SDK 57's floor) and Android 7 / API 24 (React Native's). HDR video needs Android 10 / API 29, the lowest where Media3 reads HDR: below that, conform and merge refuse an HDR clip ("This video is HDR, which needs Android 10 or newer to edit.") and SDR clips work as usual. `imageClip` needs Android 9 / API 28 (ImageDecoder) and rejects below it ("Making a clip from an image needs Android 9 or later."). Newer APIs are used behind per-method version checks.
 
 ## 🤝 Contributing
 
-Issues and pull requests are welcome, especially device results from phones not listed above. ⭐ Star the repo to follow it to its first npm release.
+Please submit changes and device reports to [mieweb/pulse](https://github.com/mieweb/pulse). The technical notes here describe the standalone editor.
 
 ## 📄 License
 

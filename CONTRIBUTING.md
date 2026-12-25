@@ -1,10 +1,11 @@
 # Contributing
 
-Contributions are always welcome, no matter how large or small!
+This standalone repository is retired for Pulse development. Submit [issues](https://github.com/mieweb/pulse/issues/new) and pull requests to [mieweb/pulse](https://github.com/mieweb/pulse).
+See [Pulse #456](https://github.com/mieweb/pulse/pull/456) for the status of the move and the [editor guide](https://github.com/mieweb/pulse/blob/0c6e11718d35701ed718473ca69e097647ccb96e/modules/pulse-editor/CONTRIBUTING.md) for current development instructions.
 
-We want this community to be friendly and respectful to each other. Please follow it in all your interactions with the project. Before contributing, please read the [code of conduct](./CODE_OF_CONDUCT.md).
+Please follow the [code of conduct](./CODE_OF_CONDUCT.md).
 
-## Development workflow
+## Reproducing historical builds
 
 This project is a monorepo managed using [Yarn workspaces](https://yarnpkg.com/features/workspaces). It contains the following packages:
 
@@ -102,15 +103,3 @@ The `package.json` file contains various scripts for common tasks:
     - `yarn example start`: start the Metro server for the example app.
 - `yarn example android`: run the example app on Android.
 - `yarn example ios`: run the example app on iOS.
-  
-### Sending a pull request
-
-> **Working on your first pull request?** You can learn how from this _free_ series: [How to Contribute to an Open Source Project on GitHub](https://app.egghead.io/playlists/how-to-contribute-to-an-open-source-project-on-github).
-
-When you're sending a pull request:
-
-- Prefer small pull requests focused on one change.
-- Verify that linters and tests are passing.
-- Review the documentation to make sure it looks good.
-- Follow the pull request template when opening a pull request.
-- For pull requests that change the API or implementation, discuss with maintainers first by opening an issue.

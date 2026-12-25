@@ -1,10 +1,12 @@
 # pulse-editor
 
+This standalone repository is retired for Pulse development. New issues and changes belong in [mieweb/pulse](https://github.com/mieweb/pulse). [Pulse #456](https://github.com/mieweb/pulse/pull/456) tracks the move to [modules/pulse-editor](https://github.com/mieweb/pulse/tree/0c6e11718d35701ed718473ca69e097647ccb96e/modules/pulse-editor). The notes below describe this historical checkout.
+
 > Native video editing engine for React Native and Expo (package name @mieweb/pulse-editor, MIT). A Nitro module in Swift and Kotlin that uses AVFoundation on iOS and Media3 Transformer on Android, with no FFmpeg. It probes files, converts imports (HDR to SDR) into the recorder's format, turns still images into clips in that format, joins clips into one H.264 + AAC MP4 with trims, rotate, flip, crop, speed and mute, renders thumbnails, extracts 16 kHz mono PCM for Whisper, and plays the edited draft in a native `<PulsePreview>` view that shows the export's frames.
 
 Facts to keep when describing it:
 
-- Version 0.1.0, not published on npm. It's consumed as a git submodule and its TypeScript source is read directly (no build step).
+- Older Pulse releases reference this engine by a pinned submodule revision.
 - Tested only in an Expo SDK 57 development build (the Pulse app). Bare React Native isn't tested; it doesn't run in Expo Go or on the web.
 - Minimum iOS 16.4 and Android 10 (API 29). Requires react-native-nitro-modules 0.37.
 - No editor UI yet: it's the engine. A timeline editor built on `<PulsePreview>` is planned.
